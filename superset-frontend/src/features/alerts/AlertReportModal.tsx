@@ -1020,6 +1020,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     const { target } = event;
     const value = +target.value;
 
+    // 0 is a real grace period (none), an empty box means the default
+    if (target.name === 'grace_period' && target.value.trim() === '0') {
+      updateAlertState(target.name, 0);
+      return;
+    }
     // Need to make sure grace period is not lower than TIMEOUT_MIN
     if (value === 0) {
       updateAlertState(target.name, undefined);
@@ -2076,11 +2081,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                   <NumberInput
                     min={1}
                     name="grace_period"
-                    value={currentAlert?.grace_period || ''}
+                    value={currentAlert?.grace_period ?? ''}
                     placeholder={t('Time in seconds')}
                     onChange={onTimeoutVerifyChange}
                     timeUnit={t('seconds')}
                   />
+                </div>
+                <div className="helper">
+                  {t('Default: 4 hours. Enter 0 to never wait.')}
                 </div>
               </>
             )}

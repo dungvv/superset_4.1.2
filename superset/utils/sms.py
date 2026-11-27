@@ -106,10 +106,16 @@ def render_sms_content(template: str, row: dict[str, Any]) -> str:
     always the first character of the message.
     """
 
+    # column names are matched ignoring the case: Oracle turns an unquoted alias
+    # like DoanhThu into DOANHTHU, the exact spelling wins when both exist
+    folded = {str(column).casefold(): column for column in row}
+
     def replace(match: re.Match[str]) -> str:
         key = match.group(1).strip()
         if key not in row:
-            return match.group(0)
+            if key.casefold() not in folded:
+                return match.group(0)
+            key = folded[key.casefold()]
         value = row[key]
         if value is None:
             return ""
@@ -122,7 +128,17 @@ def render_sms_content(template: str, row: dict[str, Any]) -> str:
 
 
 def parse_msisdns(target: str) -> list[str]:
-    return [item.strip() for item in re.split(r"[,;\s]+", target or "") if item.strip()]
+    """Phone numbers of the recipient, each one once (+856... and 856... are the
+    same number), in the order they were typed."""
+    msisdns: list[str] = []
+    seen: set[str] = set()
+    for item in re.split(r"[,;\s]+", target or ""):
+        item = item.strip()
+        key = item.lstrip("+")
+        if item and key not in seen:
+            seen.add(key)
+            msisdns.append(item)
+    return msisdns
 
 
 class SmsClient:

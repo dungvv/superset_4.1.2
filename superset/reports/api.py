@@ -43,7 +43,7 @@ from superset.databases.filters import DatabaseFilter
 from superset.exceptions import SupersetException
 from superset.extensions import event_logger
 from superset.reports.filters import ReportScheduleAllTextFilter, ReportScheduleFilter
-from superset.reports.models import ReportSchedule, ReportState
+from superset.reports.models import ReportSchedule, ReportScheduleType, ReportState
 from superset.reports.schemas import (
     get_delete_ids_schema,
     get_slack_channels_schema,
@@ -714,7 +714,8 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
             if not report:
                 errors.append({"id": report_id, "reason": "Not found"})
                 continue
-            if not report.active:
+            # a Send now of an SMS alert is sent even when the alert is switched off
+            if not report.active and report.type != ReportScheduleType.SMS_ALERT:
                 skipped.append({"id": report_id, "reason": "Inactive"})
                 continue
             if report.last_state == ReportState.WORKING:
@@ -749,6 +750,18 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
                     }
                     report.extra = extra
                     report.force_screenshot = True
+                    db.session.commit()
+
+                if report.type == ReportScheduleType.SMS_ALERT and not as_of_date:
+                    # mark the execution as a Send now (the grace period does not
+                    # apply to it), the worker drops the mark when it is done
+                    extra = dict(report.extra or {})
+                    extra["send_now"] = {
+                        "task_id": send_now_task_id,
+                        "previous_force_screenshot": bool(report.force_screenshot),
+                        "requested_at": datetime.utcnow().isoformat(),
+                    }
+                    report.extra = extra
                     db.session.commit()
 
                 # Wave number: reports of the same wave start together, the

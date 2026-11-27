@@ -615,6 +615,8 @@ class BaseReportState:
         send_now = (report_schedule.extra or {}).get("send_now") or {}
         if str(send_now.get("task_id") or "") != str(execution_id):
             send_now = {}
+        # a Send now of an SMS alert goes through the grace period
+        self._is_send_now = bool(send_now)
         self._as_of_date = as_of_date or send_now.get("as_of_date")
         self._filter_date = filter_date or send_now.get("filter_date")
         if isinstance(self._as_of_date, str):
@@ -1790,12 +1792,43 @@ class BaseReportState:
         notification_content = self._get_notification_content()
         self._send(notification_content, self._report_schedule.recipients)
 
+    def _send_sms_error(self, name: str) -> None:
+        """
+        An SMS alert that breaks (query changed, table renamed, ...) would stop
+        silently, so the phone numbers of the alert are told about it. The reason
+        is only in the execution log, the error email to the owners still goes out.
+        """
+        recipients = [
+            recipient
+            for recipient in self._report_schedule.recipients
+            if recipient.type == ReportRecipientType.SMS
+        ]
+        if not recipients:
+            return
+        content = NotificationContent(
+            name=name,
+            text=f"Alert {self._report_schedule.name} has an error. Please check.",
+            header_data=self._get_log_data(),
+            report_schedule=self._report_schedule,
+        )
+        try:
+            self._send(content, recipients)
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Could not send the error SMS of alert %s",
+                self._report_schedule.name,
+                exc_info=True,
+            )
+
     def send_error(self, name: str, message: str) -> None:
         """
         Creates and sends a notification for an error, to all recipients
 
         :raises: CommandException
         """
+        if self._report_schedule.type == ReportScheduleType.SMS_ALERT:
+            self._send_sms_error(name)
+
         header_data = self._get_log_data()
         url = (
             None
@@ -1966,7 +1999,7 @@ class ReportSuccessState(BaseReportState):
 
     def next(self) -> None:
         if self._report_schedule.type in ALERT_TYPES:
-            if self.is_in_grace_period():
+            if self.is_in_grace_period() and not self._is_send_now:
                 self.update_report_schedule_and_log(
                     ReportState.GRACE,
                     error_message=str(ReportScheduleAlertGracePeriodError()),
