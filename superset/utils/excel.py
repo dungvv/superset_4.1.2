@@ -74,13 +74,11 @@ def col_to_excel(col_num):
 def format_table(worksheet, df, startrow):
 	(max_row, max_col) = df.shape
 
-	print(f'Max Row = {max_row}; Max Col = {max_col}')
 
 	start_col_letter = "A"  # Cột bắt đầu luôn là A
 	end_col_letter = col_to_excel(max_col - 1)  # Cột kết thúc
 	table_range = f"{start_col_letter}{startrow + 1}:{end_col_letter}{(startrow + 1) + max_row}"
 
-	print(f'Table Range: {table_range}')
 
 	worksheet.add_table(table_range, {
 		"columns": [{"header": col_name} for col_name in df.columns],
@@ -161,38 +159,27 @@ def extract_number_config(column_config):
     return number_config
 
 def df_to_excel(df: pd.DataFrame, filename: str | None = None, desciption: str | None = None, extra_form_data: dict | None = None, column_config: dict | None = None, **kwargs: Any) -> Any:
-    print('####################')
-    print('File superset/utils/excel.py')
-    print('####################')
 
     output = io.BytesIO()
 
     logo_path = '/app/superset/static/assets/images/logo-com.png'
 
-    print(f'column_config: {column_config}')
 
     column_format = []
 
-    print(f"Kiểu dữ liệu của df trước khi biến đổi:")
-    print(df.dtypes)
 
     if column_config is not None:
         # Tạo biến number_config chứa các key có subkey là 'd3NumberFormat'
         number_config = [key for key, value in column_config.items() if isinstance(value, dict) and 'd3NumberFormat' in value]
-        print(f'number_config: {number_config}')
 
         # Chuyển đổi subvalue của subkey thành value của parent key
         column_format = replace_column_config(column_config)
 
-        print(f"Các thuộc tính của column_format:")
-        print(column_format)
-        print('\n')
 
         ## Chuyển đổi kiểu dữ liệu trong Data Frame
         # Convert tất cả các trường Finance sang dạng Float
         for col_name in df.columns:
             if col_name in number_config:
-                print(f'Number Column:', col_name)
                 df[col_name] = pd.to_numeric(df[col_name], errors='coerce')
 
     # Kiểu timezones hiện tại không được hỗ trợ tại Superset 3.1.3
@@ -204,26 +191,13 @@ def df_to_excel(df: pd.DataFrame, filename: str | None = None, desciption: str |
         if df[column].dt.time.eq(datetime.min.time()).all():
             df[column] = df[column].dt.date
 
-    print(f"Kiểu dữ liệu của df sau khi biến đổi:")
-    print(df.dtypes)
-    print('\n')
     
     # Count số lượng Filter
-    if extra_form_data.get('filters') is None and extra_form_data.get('time_range') is None:
-        col_filter = 0
-    elif extra_form_data.get('filters') is None and extra_form_data.get('time_range') is not None:
-        col_filter = 1
-    elif extra_form_data.get('filters') is not None and extra_form_data.get('time_range') is None:
-        col_filter = len(extra_form_data.get('filters'))
-    elif extra_form_data.get('filters') is not None and extra_form_data.get('time_range') is not None:
-        col_filter = len(extra_form_data.get('filters')) + 1
-    else:
-        col_filter = 0
-        print("Bug nè - Ở file superset/utils/excel.py - Fix thôi :v")
+    extra_form_data = extra_form_data or {}
+    col_filter = len(extra_form_data.get('filters') or [])
+    if extra_form_data.get('time_range') is not None:
+        col_filter += 1
 
-    print(f"Số lượng Filter: {col_filter}")
-    print('\n')
-    
     row_index = 3
     column_index = int(len(df.columns) / 2)
     # startrow = dòng bắt đầu đặt tên báo cáo + 3 dòng (tên báo cáo English, Vie và ngày xuất báo cáo) + số lượng dòng cho filer + 2 dòng để bắt đầu hiển thị dữ liệu
@@ -243,11 +217,6 @@ def df_to_excel(df: pd.DataFrame, filename: str | None = None, desciption: str |
 
         en_report_name= filename.upper()
 
-        # Hiển thị kết quả dịch
-        print('####################')
-        print("Original: ", en_report_name)
-        print("Desciption: ", desciption)
-        print('####################')
         
         # Format Table
         format_table(worksheet, df, startrow)
@@ -260,13 +229,10 @@ def df_to_excel(df: pd.DataFrame, filename: str | None = None, desciption: str |
 
         # Tên báo cáo và ngày xuất báo cáo
         worksheet.write(row_index, column_index, en_report_name, formats['en_header_format'])
-        print(row_index)
         row_index += 1
         worksheet.write(row_index, column_index, desciption, formats['vie_header_format'])
-        print(row_index)
         row_index += 1
         worksheet.write(row_index, column_index + 1, f"Export Date: {datetime.now().strftime('%d/%m/%Y')}", formats['title_format'])    
-        print(row_index)
         row_index += 1
         worksheet.write(row_index, 1, 'Filters:', formats['title_format'])
         row_index += 1

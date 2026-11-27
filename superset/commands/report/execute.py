@@ -21,6 +21,7 @@ from copy import deepcopy
 from datetime import date, datetime, timedelta
 from typing import Any, Iterator, Optional, Union
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from celery.exceptions import SoftTimeLimitExceeded
@@ -67,6 +68,7 @@ from superset.reports.models import (
     ReportState,
 )
 from superset.reports.notifications import create_notification
+from superset.utils.sms import render_sms_content
 from superset.reports.notifications.base import NotificationContent
 from superset.reports.notifications.exceptions import (
     NotificationError,
@@ -78,12 +80,14 @@ from superset.utils import json
 from superset.utils.core import FilterOperator, HeaderDataType, override_user
 from superset.utils.csv import get_chart_csv_data, get_chart_dataframe
 from superset.utils.decorators import logs_context, transaction
-from superset.utils.pdf import build_pdf_from_screenshots
+from superset.utils.pdf import build_pdf_from_screenshots, get_pdf_decorations
 from superset.utils.screenshots import ChartScreenshot, DashboardScreenshot
 from superset.utils.slack import get_channels_with_search, SlackChannelTypes
 from superset.utils.urls import get_url_path
 
 logger = logging.getLogger(__name__)
+
+ALERT_TYPES = (ReportScheduleType.ALERT, ReportScheduleType.SMS_ALERT)
 
 
 def _build_send_now_time_range(as_of_date: str) -> str:
@@ -611,6 +615,8 @@ class BaseReportState:
         send_now = (report_schedule.extra or {}).get("send_now") or {}
         if str(send_now.get("task_id") or "") != str(execution_id):
             send_now = {}
+        # a Send now of an SMS alert goes through the grace period
+        self._is_send_now = bool(send_now)
         self._as_of_date = as_of_date or send_now.get("as_of_date")
         self._filter_date = filter_date or send_now.get("filter_date")
         if isinstance(self._as_of_date, str):
@@ -1427,15 +1433,36 @@ class BaseReportState:
                     images.append(image)
                 return images
 
-    def _get_pdf(self) -> bytes:
+    def _get_pdf(self, screenshots: Optional[list[bytes]] = None) -> bytes:
         """
-        Get chart or dashboard pdf
+        Get chart or dashboard pdf, built from the given screenshots (taken
+        here when not given)
         :raises: ReportSchedulePdfFailedError
         """
-        screenshots = self._get_screenshots()
-        pdf = build_pdf_from_screenshots(screenshots)
+        if screenshots is None:
+            screenshots = self._get_screenshots()
+        pdf = build_pdf_from_screenshots(
+            screenshots,
+            decorations=get_pdf_decorations(app.config, self._pdf_title_lines()),
+            pixel_density=app.config["WEBDRIVER_WINDOW"].get("pixel_density", 1),
+        )
 
         return pdf
+
+    def _pdf_title_lines(self) -> list[str]:
+        """
+        Header of the PDF: the report's name, then the day the report is
+        generated (in the report's timezone), formatted with
+        ALERT_REPORTS_PDF_DATE_FORMAT.
+        """
+        try:
+            now = datetime.now(ZoneInfo(self._report_schedule.timezone))
+        except Exception:  # pylint: disable=broad-except
+            now = datetime.now()
+        return [
+            (self._report_schedule.name or "").strip(),
+            now.strftime(app.config.get("ALERT_REPORTS_PDF_DATE_FORMAT", "%d/%m/%Y")),
+        ]
 
     def _get_csv_data(self) -> bytes:
         if self._has_send_now_override() and self._report_schedule.chart:
@@ -1595,12 +1622,37 @@ class BaseReportState:
         }
         return log_data
 
+    def _get_sms_notification_content(self) -> NotificationContent:
+        """
+        SMS alerts have no screenshot nor attachment, only the text built from the
+        configured template and the row returned by the alert query.
+        """
+        extra = self._report_schedule.extra or {}
+        row = json.loads(self._report_schedule.last_value_row_json or "{}")
+        return NotificationContent(
+            name=self._report_schedule.name,
+            text=render_sms_content(extra.get("sms_content") or "", row),
+            header_data={
+                "notification_type": self._report_schedule.type,
+                "notification_source": None,
+                "notification_format": None,
+                "chart_id": None,
+                "dashboard_id": None,
+                "owners": self._report_schedule.owners,
+                "slack_channels": None,
+            },
+            report_schedule=self._report_schedule,
+        )
+
     def _get_notification_content(self) -> NotificationContent:
         """
         Gets a notification content, this is composed by a title and a screenshot
 
         :raises: ReportScheduleScreenshotFailedError
         """
+        if self._report_schedule.type == ReportScheduleType.SMS_ALERT:
+            return self._get_sms_notification_content()
+
         csv_data = None
         screenshot_data = []
         pdf_data = None
@@ -1617,7 +1669,13 @@ class BaseReportState:
                 if not screenshot_data:
                     error_text = "Unexpected missing screenshot"
             elif self._report_schedule.report_format == ReportDataFormat.PDF:
-                pdf_data = self._get_pdf()
+                if app.config.get("ALERT_REPORTS_PDF_INLINE_IMAGES"):
+                    # the email shows the pages too, not only the attachment;
+                    # the screenshots are taken once and used for both
+                    screenshot_data = self._get_screenshots()
+                    pdf_data = self._get_pdf(screenshot_data)
+                else:
+                    pdf_data = self._get_pdf()
                 if not pdf_data:
                     error_text = "Unexpected missing pdf"
             elif (
@@ -1734,14 +1792,49 @@ class BaseReportState:
         notification_content = self._get_notification_content()
         self._send(notification_content, self._report_schedule.recipients)
 
+    def _send_sms_error(self, name: str) -> None:
+        """
+        An SMS alert that breaks (query changed, table renamed, ...) would stop
+        silently, so the phone numbers of the alert are told about it. The reason
+        is only in the execution log, the error email to the owners still goes out.
+        """
+        recipients = [
+            recipient
+            for recipient in self._report_schedule.recipients
+            if recipient.type == ReportRecipientType.SMS
+        ]
+        if not recipients:
+            return
+        content = NotificationContent(
+            name=name,
+            text=f"Alert {self._report_schedule.name} has an error. Please check.",
+            header_data=self._get_log_data(),
+            report_schedule=self._report_schedule,
+        )
+        try:
+            self._send(content, recipients)
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Could not send the error SMS of alert %s",
+                self._report_schedule.name,
+                exc_info=True,
+            )
+
     def send_error(self, name: str, message: str) -> None:
         """
         Creates and sends a notification for an error, to all recipients
 
         :raises: CommandException
         """
+        if self._report_schedule.type == ReportScheduleType.SMS_ALERT:
+            self._send_sms_error(name)
+
         header_data = self._get_log_data()
-        url = self._get_url(user_friendly=True)
+        url = (
+            None
+            if self._report_schedule.type == ReportScheduleType.SMS_ALERT
+            else self._get_url(user_friendly=True)
+        )
         logger.info(
             "header_data in notifications for alerts and reports %s, taskid, %s",
             header_data,
@@ -1829,7 +1922,7 @@ class ReportNotTriggeredErrorState(BaseReportState):
         self.update_report_schedule_and_log(ReportState.WORKING)
         try:
             # If it's an alert check if the alert is triggered
-            if self._report_schedule.type == ReportScheduleType.ALERT:
+            if self._report_schedule.type in ALERT_TYPES:
                 if not AlertCommand(self._report_schedule).run():
                     self.update_report_schedule_and_log(ReportState.NOOP)
                     return
@@ -1905,8 +1998,8 @@ class ReportSuccessState(BaseReportState):
     current_states = [ReportState.SUCCESS, ReportState.GRACE]
 
     def next(self) -> None:
-        if self._report_schedule.type == ReportScheduleType.ALERT:
-            if self.is_in_grace_period():
+        if self._report_schedule.type in ALERT_TYPES:
+            if self.is_in_grace_period() and not self._is_send_now:
                 self.update_report_schedule_and_log(
                     ReportState.GRACE,
                     error_message=str(ReportScheduleAlertGracePeriodError()),

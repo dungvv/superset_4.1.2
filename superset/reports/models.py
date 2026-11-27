@@ -50,6 +50,7 @@ metadata = Model.metadata  # pylint: disable=no-member
 class ReportScheduleType(StrEnum):
     ALERT = "Alert"
     REPORT = "Report"
+    SMS_ALERT = "SMS Alert"
 
 
 class ReportScheduleValidatorType(StrEnum):
@@ -63,6 +64,7 @@ class ReportRecipientType(StrEnum):
     EMAIL = "Email"
     SLACK = "Slack"
     SLACKV2 = "SlackV2"
+    SMS = "SMS"
 
 
 class ReportState(StrEnum):

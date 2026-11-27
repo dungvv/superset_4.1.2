@@ -36,7 +36,11 @@ from superset.commands.report.exceptions import (
     AlertQueryTimeout,
     AlertValidatorConfigError,
 )
-from superset.reports.models import ReportSchedule, ReportScheduleValidatorType
+from superset.reports.models import (
+    ReportSchedule,
+    ReportScheduleType,
+    ReportScheduleValidatorType,
+)
 from superset.tasks.utils import get_executor
 from superset.utils import json
 from superset.utils.core import override_user
@@ -49,6 +53,17 @@ ALERT_SQL_LIMIT = 2
 # All sql statements have an applied LIMIT,
 # to avoid heavy loads done by a user mistake
 OPERATOR_FUNCTIONS = {">=": ge, ">": gt, "<=": le, "<": lt, "==": eq, "!=": ne}
+
+
+def _to_json_value(value: Any) -> Any:
+    """Make a pandas/numpy cell safe for json.dumps"""
+    if value is None or (not isinstance(value, (list, dict)) and pd.isna(value)):
+        return None
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
 
 
 class AlertCommand(BaseCommand):
@@ -71,6 +86,9 @@ class AlertCommand(BaseCommand):
         :raises AlertQueryTimeout: The SQL query received a celery soft timeout
         :raises AlertValidatorConfigError: The validator query data is not valid
         """
+        if self._is_sms_alert:
+            return self._run_sms_alert()
+
         self.validate()
 
         if self._is_validator_not_null:
@@ -83,6 +101,64 @@ class AlertCommand(BaseCommand):
                 "threshold"
             ]
             return OPERATOR_FUNCTIONS[operator](self._result, threshold)  # type: ignore
+        except (KeyError, json.JSONDecodeError) as ex:
+            raise AlertValidatorConfigError() from ex
+
+    @property
+    def _is_sms_alert(self) -> bool:
+        return self._report_schedule.type == ReportScheduleType.SMS_ALERT
+
+    def _run_sms_alert(self) -> bool:
+        """
+        SMS alerts return a single value (1 row, 1 column) compared with the
+        threshold like a regular alert. The value is stored as JSON
+        `{column_name: value}` in `last_value_row_json` so the SMS content can
+        reference it as `{column_name}`. No row never triggers the alert.
+        """
+        df = retry_call(
+            self._execute_query,
+            exception=AlertQueryError,
+            max_tries=app.config["ALERT_REPORTS_QUERY_EXECUTION_MAX_TRIES"],
+        )
+        if df.empty:
+            self._report_schedule.last_value_row_json = json.dumps({})
+            self._report_schedule.last_value = None
+            return False
+        if len(df.columns) > 1:
+            raise AlertQueryMultipleColumnsError(
+                _(
+                    "Alert query returned more than one column. "
+                    "%(num_cols)s columns returned",
+                    num_cols=len(df.columns),
+                )
+            )
+        if len(df) > 1:
+            raise AlertQueryMultipleRowsError(
+                message=_(
+                    "Alert query returned more than one row. %(num_rows)s rows returned",
+                    num_rows=len(df),
+                )
+            )
+        row = {
+            str(column): _to_json_value(value)
+            for column, value in df.iloc[0].items()
+        }
+        self._report_schedule.last_value_row_json = json.dumps(row)
+
+        first_value = df.iloc[0, 0]
+
+        if self._is_validator_not_null:
+            self._report_schedule.last_value = None
+            return not (pd.isna(first_value) or first_value in (0, ""))
+
+        try:
+            value = 0.0 if pd.isna(first_value) else float(first_value)
+        except (TypeError, ValueError) as ex:
+            raise AlertQueryInvalidTypeError() from ex
+        self._report_schedule.last_value = value
+        try:
+            config = json.loads(self._report_schedule.validator_config_json)
+            return OPERATOR_FUNCTIONS[config["op"]](value, config["threshold"])  # type: ignore
         except (KeyError, json.JSONDecodeError) as ex:
             raise AlertValidatorConfigError() from ex
 

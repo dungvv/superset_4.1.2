@@ -91,6 +91,7 @@ export interface AlertReportModalProps {
   addDangerToast: (msg: string) => void;
   alert?: AlertObject | null;
   isReport?: boolean;
+  isSms?: boolean;
   onAdd?: (alert?: AlertObject) => void;
   onHide: () => void;
   show: boolean;
@@ -99,6 +100,7 @@ export interface AlertReportModalProps {
 const DEFAULT_WORKING_TIMEOUT = 3600;
 const DEFAULT_CRON_VALUE = '0 0 * * *'; // every day
 const DEFAULT_RETENTION = 90;
+const PHONE_REGEX = /^\+?[0-9]{8,15}$/;
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 const DEFAULT_NOTIFICATION_METHODS: NotificationMethodOption[] = [
@@ -366,6 +368,10 @@ export const TRANSLATIONS = {
   ALERT_CONDITION_TITLE: t('Alert condition'),
   ALERT_CONTENTS_TITLE: t('Alert contents'),
   REPORT_CONTENTS_TITLE: t('Report contents'),
+  SMS_CONTENTS_TITLE: t('SMS content'),
+  SMS_NOTIFICATION_TITLE: t('SMS recipients'),
+  SMS_CONTENT_ERROR_TEXT: t('sms content'),
+  SMS_RECIPIENTS_ERROR_TEXT: t('valid phone numbers'),
   SCHEDULE_TITLE: t('Schedule'),
   NOTIFICATION_TITLE: t('Notification method'),
   // Error text
@@ -416,6 +422,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   show,
   alert = null,
   isReport = false,
+  isSms = false,
   addSuccessToast,
 }) => {
   const currentUser = useSelector<any, UserWithPermissionsAndRoles>(
@@ -469,9 +476,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     },
     [Sections.Content]: {
       hasErrors: false,
-      name: isReport
-        ? TRANSLATIONS.REPORT_CONTENTS_TITLE
-        : TRANSLATIONS.ALERT_CONTENTS_TITLE,
+      name: isSms
+        ? TRANSLATIONS.SMS_CONTENTS_TITLE
+        : isReport
+          ? TRANSLATIONS.REPORT_CONTENTS_TITLE
+          : TRANSLATIONS.ALERT_CONTENTS_TITLE,
       errors: [],
     },
     [Sections.Alert]: {
@@ -486,7 +495,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     },
     [Sections.Notification]: {
       hasErrors: false,
-      name: TRANSLATIONS.NOTIFICATION_TITLE,
+      name: isSms
+        ? TRANSLATIONS.SMS_NOTIFICATION_TITLE
+        : TRANSLATIONS.NOTIFICATION_TITLE,
       errors: [],
     },
   });
@@ -517,6 +528,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const [notificationSettings, setNotificationSettings] = useState<
     NotificationSetting[]
   >([]);
+  const [smsContent, setSmsContent] = useState<string>('');
+  const [smsRecipients, setSmsRecipients] = useState<string>('');
   const [emailSubject, setEmailSubject] = useState<string>('');
   const [emailError, setEmailError] = useState(false);
 
@@ -629,6 +642,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     setIsHidden(true);
     onHide();
     setNotificationSettings([]);
+    setSmsContent('');
+    setSmsRecipients('');
     setCurrentAlert({ ...defaultAlert });
     setSelectedDashboardTabs([]);
     setRemovedTabCount(0);
@@ -639,7 +654,17 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     // Notification Settings
     const recipients: Recipient[] = [];
 
+    if (isSms) {
+      if (smsRecipients.trim().length) {
+        recipients.push({
+          recipient_config_json: { target: smsRecipients.trim() },
+          type: NotificationMethodOption.SMS,
+        });
+      }
+    }
+
     notificationSettings.forEach(setting => {
+      if (isSms) return;
       if (setting.method && setting.recipients.length) {
         recipients.push({
           recipient_config_json: {
@@ -655,15 +680,18 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     const shouldEnableForceScreenshot = contentType === 'chart' && !isReport;
     const data: any = {
       ...currentAlert,
-      type: isReport ? 'Report' : 'Alert',
+      type: isSms ? 'SMS Alert' : isReport ? 'Report' : 'Alert',
       force_screenshot: shouldEnableForceScreenshot || forceScreenshot,
       validator_type: conditionNotNull ? 'not null' : 'operator',
       validator_config_json: conditionNotNull
         ? {}
         : currentAlert?.validator_config_json,
-      chart: contentType === 'chart' ? currentAlert?.chart?.value : null,
+      chart:
+        !isSms && contentType === 'chart' ? currentAlert?.chart?.value : null,
       dashboard:
-        contentType === 'dashboard' ? currentAlert?.dashboard?.value : null,
+        !isSms && contentType === 'dashboard'
+          ? currentAlert?.dashboard?.value
+          : null,
       custom_width: isScreenshot ? currentAlert?.custom_width : undefined,
       database: currentAlert?.database?.value,
       owners: (currentAlert?.owners || []).map(
@@ -676,10 +704,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           ? JSON.parse(currentAlert.extra)
           : currentAlert?.extra || {}),
         send_as_zip: sendAsZip !== undefined ? sendAsZip : true,
+        ...(isSms ? { sms_content: smsContent } : {}),
       },
     };
     // no picked tab means every tab of the dashboard
-    if (contentType === 'dashboard' && selectedDashboardTabs.length) {
+    if (!isSms && contentType === 'dashboard' && selectedDashboardTabs.length) {
       data.extra.dashboard_tabs = selectedDashboardTabs;
     } else {
       delete data.extra.dashboard_tabs;
@@ -991,6 +1020,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     const { target } = event;
     const value = +target.value;
 
+    // 0 is a real grace period (none), an empty box means the default
+    if (target.name === 'grace_period' && target.value.trim() === '0') {
+      updateAlertState(target.name, 0);
+      return;
+    }
     // Need to make sure grace period is not lower than TIMEOUT_MIN
     if (value === 0) {
       updateAlertState(target.name, undefined);
@@ -1173,7 +1207,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const validateGeneralSection = () => {
-    const errors = [];
+    const errors: string[] = [];
     if (!currentAlert?.name?.length) {
       errors.push(TRANSLATIONS.NAME_ERROR_TEXT);
     }
@@ -1183,7 +1217,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     updateValidationStatus(Sections.General, errors);
   };
   const validateContentSection = () => {
-    const errors = [];
+    const errors: string[] = [];
+    if (isSms) {
+      if (!smsContent.trim().length) {
+        errors.push(TRANSLATIONS.SMS_CONTENT_ERROR_TEXT);
+      }
+      updateValidationStatus(Sections.Content, errors);
+      return;
+    }
     if (
       !(
         (contentType === 'dashboard' && !!currentAlert?.dashboard) ||
@@ -1195,7 +1236,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     updateValidationStatus(Sections.Content, errors);
   };
   const validateAlertSection = () => {
-    const errors = [];
+    const errors: string[] = [];
     if (!currentAlert?.database) {
       errors.push(TRANSLATIONS.DATABASE_ERROR_TEXT);
     }
@@ -1215,7 +1256,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const validateScheduleSection = () => {
-    const errors = [];
+    const errors: string[] = [];
     if (!currentAlert?.crontab?.length) {
       errors.push(TRANSLATIONS.CRONTAB_ERROR_TEXT);
     }
@@ -1227,7 +1268,18 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const validateNotificationSection = () => {
-    const errors = [];
+    const errors: string[] = [];
+    if (isSms) {
+      const numbers = smsRecipients
+        .split(/[,;\s]+/)
+        .map(number => number.trim())
+        .filter(Boolean);
+      if (!numbers.length || !numbers.every(n => PHONE_REGEX.test(n))) {
+        errors.push(TRANSLATIONS.SMS_RECIPIENTS_ERROR_TEXT);
+      }
+      updateValidationStatus(Sections.Notification, errors);
+      return;
+    }
     const hasErrors = !checkNotificationSettings();
 
     if (hasErrors) {
@@ -1329,6 +1381,22 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         };
       });
 
+      if (isSms) {
+        const smsRecipient = (resource.recipients || []).find(
+          r => r.type === NotificationMethodOption.SMS,
+        );
+        const smsConfig =
+          typeof smsRecipient?.recipient_config_json === 'string'
+            ? JSON.parse(smsRecipient.recipient_config_json)
+            : smsRecipient?.recipient_config_json;
+        setSmsRecipients(smsConfig?.target || '');
+        const smsExtra =
+          typeof resource.extra === 'string'
+            ? JSON.parse(resource.extra)
+            : resource.extra;
+        setSmsContent(smsExtra?.sms_content || '');
+      }
+
       setNotificationSettings(settings);
       setNotificationAddState(
         settings.length === allowedNotificationMethods.length
@@ -1411,6 +1479,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     currentAlertSafe.chart,
     contentType,
     notificationSettings,
+    smsContent,
+    smsRecipients,
     conditionNotNull,
     emailError,
   ]);
@@ -1441,6 +1511,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     let titleText;
 
     switch (true) {
+      case isEditMode && isSms:
+        titleText = t('Edit SMS Alert');
+        break;
+      case isSms:
+        titleText = t('Add SMS Alert');
+        break;
       case isEditMode && isReport:
         titleText = t('Edit Report');
         break;
@@ -1527,7 +1603,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           <div className="header-section">
             <StyledInputContainer>
               <div className="control-label">
-                {isReport ? t('Report name') : t('Alert name')}
+                {isReport
+                  ? t('Report name')
+                  : isSms
+                    ? t('SMS alert name')
+                    : t('Alert name')}
                 <span className="required">*</span>
               </div>
               <div className="input-container">
@@ -1586,7 +1666,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                 onChange={onActiveSwitch}
               />
               <div className="switch-label">
-                {isReport ? t('Report is active') : t('Alert is active')}
+                {isReport
+                  ? t('Report is active')
+                  : isSms
+                    ? t('SMS alert is active')
+                    : t('Alert is active')}
               </div>
             </StyledSwitchContainer>
           </div>
@@ -1635,9 +1719,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               <div className="control-label">
                 {t('SQL Query')}
                 <StyledTooltip
-                  tooltip={t(
-                    'The result of this query must be a value capable of numeric interpretation e.g. 1, 1.0, or "1" (compatible with Python\'s float() function).',
-                  )}
+                  tooltip={
+                    isSms
+                      ? t(
+                          'The query must return exactly 1 row and 1 column. Its value is compared with the threshold, and can be inserted in the SMS content as {column_name} (the column name or alias).',
+                        )
+                      : t(
+                          'The result of this query must be a value capable of numeric interpretation e.g. 1, 1.0, or "1" (compatible with Python\'s float() function).',
+                        )
+                  }
                 />
                 <span className="required">*</span>
               </div>
@@ -1694,6 +1784,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             </div>
           </StyledPanel>
         )}
+        {!isSms && (
         <StyledPanel
           header={
             <ValidatedPanelHeader
@@ -1880,6 +1971,46 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             </div>
           )}
         </StyledPanel>
+        )}
+        {isSms && (
+          <StyledPanel
+            header={
+              <ValidatedPanelHeader
+                title={TRANSLATIONS.SMS_CONTENTS_TITLE}
+                subtitle={t(
+                  'Write the SMS text. Use {column_name} to insert a value returned by the alert query.',
+                )}
+                validateCheckStatus={
+                  !validationStatus[Sections.Content].hasErrors
+                }
+                testId="sms-contents-panel"
+              />
+            }
+            key="contents"
+          >
+            <StyledInputContainer css={noMarginBottom}>
+              <div className="control-label">
+                {t('Message')}
+                <span className="required">*</span>
+              </div>
+              <div className="input-container">
+                <textarea
+                  name="sms_content"
+                  data-test="sms-content"
+                  rows={5}
+                  value={smsContent}
+                  placeholder={t('e.g. Revenue of {Partner} dropped to {Revenue}')}
+                  onChange={event => setSmsContent(event.target.value)}
+                />
+              </div>
+              <div className="helper">
+                {t(
+                  'A warning icon is always added at the start of the message. Use {column_name} to insert the value returned by the alert query.',
+                )}
+              </div>
+            </StyledInputContainer>
+          </StyledPanel>
+        )}
         <StyledPanel
           header={
             <ValidatedPanelHeader
@@ -1950,11 +2081,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                   <NumberInput
                     min={1}
                     name="grace_period"
-                    value={currentAlert?.grace_period || ''}
+                    value={currentAlert?.grace_period ?? ''}
                     placeholder={t('Time in seconds')}
                     onChange={onTimeoutVerifyChange}
                     timeUnit={t('seconds')}
                   />
+                </div>
+                <div className="helper">
+                  {t('Default: 4 hours. Enter 0 to never wait.')}
                 </div>
               </>
             )}
@@ -1973,7 +2107,26 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           }
           key="notification"
         >
-          {notificationSettings.map((notificationSetting, i) => (
+          {isSms && (
+            <StyledInputContainer css={noMarginBottom}>
+              <div className="control-label">
+                {t('Phone numbers')}
+                <span className="required">*</span>
+              </div>
+              <div className="input-container">
+                <textarea
+                  name="sms_recipients"
+                  data-test="sms-recipients"
+                  value={smsRecipients}
+                  onChange={event => setSmsRecipients(event.target.value)}
+                />
+              </div>
+              <div className="helper">
+                {t('Phone numbers are separated by "," or ";"')}
+              </div>
+            </StyledInputContainer>
+          )}
+          {!isSms && notificationSettings.map((notificationSetting, i) => (
             <StyledNotificationMethodWrapper>
               <NotificationMethod
                 setting={notificationSetting}
@@ -1990,6 +2143,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           ))}
           {
             // Prohibit 'add notification method' button if only one present
+            !isSms &&
             allowedNotificationMethodsCount > notificationSettings.length && (
               <NotificationMethodAdd
                 data-test="notification-add"

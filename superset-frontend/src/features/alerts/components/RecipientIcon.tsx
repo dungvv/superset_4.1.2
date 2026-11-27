@@ -45,6 +45,10 @@ export default function RecipientIcon({ type }: { type: string }) {
       recipientIconConfig.icon = <Icons.Slack css={StyledIcon} />;
       recipientIconConfig.label = NotificationMethodOption.Slack;
       break;
+    case NotificationMethodOption.SMS:
+      recipientIconConfig.icon = <Icons.Message css={StyledIcon} />;
+      recipientIconConfig.label = NotificationMethodOption.SMS;
+      break;
     default:
       recipientIconConfig.icon = null;
       recipientIconConfig.label = '';

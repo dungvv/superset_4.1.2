@@ -648,11 +648,11 @@ class QueryContextProcessor:
         self, df: pd.DataFrame, coltypes: list[GenericDataType]
     ) -> str | list[dict[str, Any]]:
         
-        print('####################')
-        print('File superset/common/query_context_processor.py')
-        print('####################')
+        file_name = "Chart"
 
-        file_name = "Bug nè - Ở file superset/common/query_conext_processor.py - Fix thôi :v"
+        # Dòng mô tả ghi trong file Excel: luôn là tên công ty, không lấy
+        # description của chart
+        desciption = "STAR FINTECH SOLE CO.,LTD"
 
         # Kiểm tra sự tồn tại của key "slice_id" trong form_data
         form_data = self._query_context.form_data
@@ -662,18 +662,7 @@ class QueryContextProcessor:
 
         if slice_id:
             slice_obj = db.session.query(Slice).filter_by(id=slice_id).first()
-            file_name = slice_obj.slice_name if slice_obj.slice_name else "Thuộc tính Slice_Obj không có giá trị Slice_Name"
-            desciption = slice_obj.description if slice_obj.description else "Chart không có Description - Edit --> Basic Information --> Description"
-
-        # Ghi log để kiểm tra tên biểu đồ
-        print(f"Processing data for chart: \n {file_name}")  
-        print(f"Các thuộc tính của self._query_context.form_data: \n {form_data}")
-        print('\n')
-        print(f"Các thuộc tính của extra_form_data: \n {extra_form_data}")
-        print('\n')
-        print(f"Các thuộc tính của column_config: \n {column_config}")
-        print('\n')
-
+            file_name = slice_obj.slice_name or file_name
 
         if self._query_context.result_format in ChartDataResultFormat.table_like():
             columns = list(df.columns)
@@ -689,7 +678,6 @@ class QueryContextProcessor:
             elif self._query_context.result_format == ChartDataResultFormat.XLSX:
                 excel.apply_column_types(df, coltypes)
                 result = excel.df_to_excel(df, file_name, desciption, extra_form_data, column_config or {}, **config["EXCEL_EXPORT"])
-                # result = excel.df_to_excel(df, **config["EXCEL_EXPORT"])
             return result or ""
 
         return df.to_dict(orient="records")

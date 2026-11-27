@@ -41,6 +41,10 @@ const AlertReportList = lazy(
     ),
 );
 
+const UploadFile = lazy(
+  () => import(/* webpackChunkName: "UploadFile" */ 'src/pages/UploadFile'),
+);
+
 const AnnotationList = lazy(
   () =>
     import(/* webpackChunkName: "AnnotationList" */ 'src/pages/AnnotationList'),
@@ -180,6 +184,10 @@ export const routes: Routes = [
     Component: QueryHistoryList,
   },
   {
+    path: '/upload-file/',
+    Component: UploadFile,
+  },
+  {
     path: '/alert/list/',
     Component: AlertReportList,
   },
@@ -188,6 +196,20 @@ export const routes: Routes = [
     Component: AlertReportList,
     props: {
       isReportEnabled: true,
+    },
+  },
+  {
+    path: '/smsalert/list/',
+    Component: AlertReportList,
+    props: {
+      isSmsEnabled: true,
+    },
+  },
+  {
+    path: '/smsalert/:alertId/log/',
+    Component: ExecutionLogList,
+    props: {
+      isSmsEnabled: true,
     },
   },
   {

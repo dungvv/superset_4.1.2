@@ -727,6 +727,11 @@ SCREENSHOT_LOCATE_WAIT = int(timedelta(seconds=10).total_seconds())
 SCREENSHOT_LOAD_WAIT = int(timedelta(minutes=1).total_seconds())
 # Selenium destroy retries
 SCREENSHOT_SELENIUM_RETRIES = 5
+# Max time for a page (and the login page) to load in selenium, in seconds.
+# Selenium's own default is 300s.
+SCREENSHOT_SELENIUM_PAGE_LOAD_TIMEOUT = int(timedelta(minutes=5).total_seconds())
+# Extra attempts, each with a fresh browser, when a page fails to load
+SCREENSHOT_SELENIUM_LOAD_RETRIES = 1
 # Give selenium an headstart, in seconds
 SCREENSHOT_SELENIUM_HEADSTART = 3
 # Wait for the chart animation, in seconds
@@ -957,7 +962,7 @@ QUERY_LOGGER = None
 MAPBOX_API_KEY = os.environ.get("MAPBOX_API_KEY", "")
 
 # Maximum number of rows returned for any analytical database query
-SQL_MAX_ROW = 100000
+SQL_MAX_ROW = 2000000
 
 # Maximum number of rows displayed in SQL Lab UI
 # Is set to avoid out of memory/localstorage issues in browsers. Does not affect
@@ -1412,6 +1417,34 @@ DBS_AVAILABLE_DENYLIST: dict[str, set[str]] = {}
 # custom auth mechanisms
 MACHINE_AUTH_PROVIDER_CLASS = "superset.utils.machine_auth.MachineAuthProvider"
 
+# Images added to every page of report PDFs (not the dashboard "Download as PDF").
+# Header and footer are scaled to the page width and placed above / below each
+# page; the logo is drawn on the header (on a white band when there is no header
+# image). Paths are read by the Celery worker, so they must exist in its
+# container. A missing or unreadable image is skipped with a warning.
+ALERT_REPORTS_PDF_HEADER_IMAGE: str | None = None
+ALERT_REPORTS_PDF_FOOTER_IMAGE: str | None = None
+ALERT_REPORTS_PDF_LOGO: str | None = None
+ALERT_REPORTS_PDF_LOGO_POSITION = "left"  # left | center | right
+# Title of the PDF header: the report's name, then the day it is generated.
+# The date is formatted with strftime, e.g. "Ngày %d/%m/%Y".
+ALERT_REPORTS_PDF_SHOW_TITLE = False
+ALERT_REPORTS_PDF_DATE_FORMAT = "%d/%m/%Y"
+# TrueType font of the title; it must have the characters of the report names
+# (Vietnamese, ...). Falls back to DejaVu Sans / Liberation Sans / Noto Sans.
+ALERT_REPORTS_PDF_FONT: str | None = None
+# Font of the date line and the page number (regular weight); falls back to
+# ALERT_REPORTS_PDF_FONT.
+ALERT_REPORTS_PDF_FONT_REGULAR: str | None = None
+# Page number at the bottom of every page, "{page}" and "{pages}" are replaced
+# (e.g. "Trang {page}/{pages}"). Drawn with ALERT_REPORTS_PDF_FONT.
+ALERT_REPORTS_PDF_PAGE_NUMBER = False
+ALERT_REPORTS_PDF_PAGE_FORMAT = "Trang {page}"
+ALERT_REPORTS_PDF_PAGE_POSITION = "center"  # left | center | right
+# Also show the pages of a PDF report in the body of the email (one image per
+# page), next to the PDF attachment. Makes the email heavier.
+ALERT_REPORTS_PDF_INLINE_IMAGES = False
+
 # ---------------------------------------------------
 # Alerts & Reports
 # ---------------------------------------------------
@@ -1462,8 +1495,14 @@ ALERT_MINIMUM_INTERVAL = int(timedelta(minutes=0).total_seconds())
 REPORT_MINIMUM_INTERVAL = int(timedelta(minutes=0).total_seconds())
 
 # Max reports / stagger for Send now bulk execute
-ALERT_REPORTS_SEND_NOW_MAX_BATCH = 10
-ALERT_REPORTS_SEND_NOW_STAGGER_SECONDS = 15
+# Send now: any number of reports can be selected. They are queued in waves of
+# BATCH_SIZE reports, STAGGER_SECONDS apart (keep BATCH_SIZE <= the concurrency of
+# the reports worker). MAX_BATCH > 0 caps one request, 0 means no cap.
+ALERT_REPORTS_SEND_NOW_MAX_BATCH = 0
+# A dashboard screenshot takes 1-5 minutes, so waves must be far enough apart for
+# the previous one to finish.
+ALERT_REPORTS_SEND_NOW_BATCH_SIZE = 2
+ALERT_REPORTS_SEND_NOW_STAGGER_SECONDS = 90
 
 # A custom prefix to use on all Alerts & Reports emails
 EMAIL_REPORTS_SUBJECT_PREFIX = "[Report] "

@@ -54,6 +54,11 @@ class AlertView(BaseAlertReportView):
     class_permission_name = "ReportSchedule"
 
 
+class SmsAlertView(BaseAlertReportView):
+    route_base = "/smsalert"
+    class_permission_name = "ReportSchedule"
+
+
 class ReportView(BaseAlertReportView):
     route_base = "/report"
     class_permission_name = "ReportSchedule"
