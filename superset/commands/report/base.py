@@ -55,6 +55,10 @@ class BaseReportScheduleCommand(BaseCommand):
         dashboard_id = self._properties.get("dashboard")
         creation_method = self._properties.get("creation_method")
 
+        # SMS alerts only carry text, they never reference a chart or dashboard
+        if self._properties.get("type") == ReportScheduleType.SMS_ALERT:
+            return
+
         if creation_method == ReportCreationMethod.CHARTS and not chart_id:
             # User has not saved chart yet in Explore view
             exceptions.append(ChartNotSavedValidationError())
@@ -94,7 +98,7 @@ class BaseReportScheduleCommand(BaseCommand):
         """
         config_key = (
             "ALERT_MINIMUM_INTERVAL"
-            if report_type == ReportScheduleType.ALERT
+            if report_type in (ReportScheduleType.ALERT, ReportScheduleType.SMS_ALERT)
             else "REPORT_MINIMUM_INTERVAL"
         )
         minimum_interval = current_app.config.get(config_key, 0)

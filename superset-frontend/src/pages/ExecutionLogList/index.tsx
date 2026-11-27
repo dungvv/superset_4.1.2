@@ -63,12 +63,14 @@ interface ExecutionLogProps {
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
   isReportEnabled: boolean;
+  isSmsEnabled?: boolean;
 }
 
 function ExecutionLog({
   addDangerToast,
   addSuccessToast,
   isReportEnabled,
+  isSmsEnabled = false,
 }: ExecutionLogProps) {
   const { alertId }: any = useParams();
   const {
@@ -104,7 +106,11 @@ function ExecutionLog({
             original: { state },
           },
         }: any) => (
-          <AlertStatusIcon state={state} isReportEnabled={isReportEnabled} />
+          <AlertStatusIcon
+              state={state}
+              isReportEnabled={isReportEnabled}
+              isSms={isSmsEnabled}
+            />
         ),
         accessor: 'state',
         Header: t('State'),
@@ -168,9 +174,11 @@ function ExecutionLog({
         ),
       },
     ],
-    [isReportEnabled],
+    [isReportEnabled, isSmsEnabled],
   );
-  const path = `/${isReportEnabled ? 'report' : 'alert'}/list/`;
+  let basePath = isReportEnabled ? 'report' : 'alert';
+  if (isSmsEnabled) basePath = 'smsalert';
+  const path = `/${basePath}/list/`;
   const ALERT_TEXT = t('Alert');
   const REPORT_TEXT = t('Report');
 
@@ -183,6 +191,8 @@ function ExecutionLog({
               {alertResource
                 ? alertResource.type === 'Alert'
                   ? `${ALERT_TEXT}:`
+                  : alertResource.type === 'SMS Alert'
+                    ? `${t('SMS Alert')}:`
                   : alertResource.type === 'Report'
                     ? `${REPORT_TEXT}:`
                     : null

@@ -190,20 +190,22 @@ BCCS_SQL = """
       AND trans_id IN :ids
 """
 
-# The "date" column of the uploaded file must be dd/mm/yyyy HH:MM:SS (two digits
-# each, 24 hours), the seconds being optional (missing = 0): it chooses the days
-# that are searched in the DWH, so a date that is silently read the wrong way
-# (day/month swapped) would make every transaction "not found".
-# Also accepted: the ISO form yyyy-mm-dd HH:MM[:SS] (no day/month doubt), and an
-# hour with one digit (0:00:01) as Excel shows it
+# The "date" column of the uploaded file is dd/mm/yyyy or yyyy/mm/dd (yyyy-mm-dd
+# too), with or without the time HH:MM[:SS] (missing = 00:00:00, an hour can have
+# one digit). It chooses the days that are searched in the DWH, so a date that is
+# silently read the wrong way (day/month swapped) would make every transaction
+# "not found": day and month always have two digits and the order is fixed by
+# the position of the year (year last = day first, year first = month then day).
 INPUT_DATE_FORMATS = (
     "%d/%m/%Y %H:%M:%S",
     "%d/%m/%Y %H:%M",
-    "%Y-%m-%d %H:%M:%S",
-    "%Y-%m-%d %H:%M",
+    "%d/%m/%Y",
+    "%Y/%m/%d %H:%M:%S",
+    "%Y/%m/%d %H:%M",
+    "%Y/%m/%d",
 )
 INPUT_DATE_PATTERN = re.compile(
-    r"^(\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2}) \d{1,2}:\d{2}(:\d{2})?$"
+    r"^(\d{2}/\d{2}/\d{4}|\d{4}[/-]\d{2}[/-]\d{2})( \d{1,2}:\d{2}(:\d{2})?)?$"
 )
 
 # Formats used to read dates that come back from the DWH as text
@@ -220,11 +222,13 @@ MAX_REPORTED_ERRORS = 5
 
 
 def parse_input_date(value: str) -> Optional[datetime]:
-    """The date of an uploaded row, or None if it is not dd/mm/yyyy HH:MM[:SS]
-    (or yyyy-mm-dd HH:MM[:SS])."""
+    """The date of an uploaded row, or None if it is not dd/mm/yyyy or
+    yyyy/mm/dd (yyyy-mm-dd too), with or without HH:MM[:SS]."""
     value = value.strip()
     if not INPUT_DATE_PATTERN.match(value):
         return None
+    if value[4] == "-":  # yyyy-mm-dd
+        value = value.replace("-", "/")
     for date_format in INPUT_DATE_FORMATS:
         try:
             return datetime.strptime(value, date_format)
@@ -521,8 +525,8 @@ class VPGHandler(BusinessHandler):
     template_descriptions = {
         "transID": "Transaction ID. The system uses it to check the other information in "
         "Umoney's systems, so it must match the transaction to be checked",
-        "date": "Transaction date and time, format dd/mm/yyyy HH:MM:SS. It is used to look "
-        "up the transaction at the right time",
+        "date": "Transaction date and time: dd/mm/yyyy or yyyy/mm/dd, with or without "
+        "HH:MM:SS. It is used to look up the transaction at the right time",
         "Phone_NO": "Phone number of the customer who made the transaction",
         "Type": "Transaction type",
         "Amount": "Amount, value of the transaction",
@@ -535,7 +539,8 @@ class VPGHandler(BusinessHandler):
         "transID": "Mã giao dịch, hệ thống sẽ dựa theo thông tin này để kiểm tra các thông "
         "tin còn lại trong hệ thống của Umoney vì vậy cột này cần đảm bảo đúng với giao "
         "dịch cần kiểm tra",
-        "date": "Ngày giờ giao dịch, dạng dd/mm/yyyy HH:MM:SS đây là thời gian để đảm bảo "
+        "date": "Ngày giờ giao dịch, dạng dd/mm/yyyy hoặc yyyy/mm/dd, có hoặc không có "
+        "HH:MM:SS, đây là thời gian để đảm bảo "
         "kiểm tra đúng thời gian phát sinh giao dịch",
         "Phone_NO": "Số điện thoại của khách hàng thực hiện giao dịch",
         "Type": "Loại giao dịch",
@@ -599,8 +604,8 @@ class VPGHandler(BusinessHandler):
             elif parse_input_date(row[1]) is None:
                 bad_date = True
                 errors.append(
-                    f"Row {number}: date {row[1]!r} is not in the format "
-                    "dd/mm/yyyy HH:MM:SS (seconds are optional)"
+                    f"Row {number}: date {row[1]!r} is not in the format dd/mm/yyyy "
+                    "or yyyy/mm/dd, with or without HH:MM:SS"
                 )
         if bad_date:
             errors.append(

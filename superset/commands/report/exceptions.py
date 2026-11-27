@@ -209,7 +209,7 @@ class ReportScheduleNameUniquenessValidationError(ValidationError):
 
     def __init__(self, report_type: ReportScheduleType, name: str) -> None:
         message = _('A report named "%(name)s" already exists', name=name)
-        if report_type == ReportScheduleType.ALERT:
+        if report_type in (ReportScheduleType.ALERT, ReportScheduleType.SMS_ALERT):
             message = _('An alert named "%(name)s" already exists', name=name)
         super().__init__([message], field_name="name")
 

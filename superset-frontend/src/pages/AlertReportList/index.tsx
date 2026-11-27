@@ -75,6 +75,7 @@ interface AlertListProps {
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
   isReportEnabled: boolean;
+  isSmsEnabled?: boolean;
   user: {
     userId: string | number;
     firstName: string;
@@ -109,21 +110,29 @@ const HeaderExtension = extensionsRegistry.get('alertsreports.header.icon');
 function AlertList({
   addDangerToast,
   isReportEnabled = false,
+  isSmsEnabled = false,
   user,
   addSuccessToast,
 }: AlertListProps) {
-  const title = isReportEnabled ? t('Report') : t('Alert');
-  const titlePlural = isReportEnabled ? t('reports') : t('alerts');
-  const pathName = isReportEnabled ? 'Reports' : 'Alerts';
+  let title = isReportEnabled ? t('Report') : t('Alert');
+  let titlePlural = isReportEnabled ? t('reports') : t('alerts');
+  let pathName = isReportEnabled ? 'Reports' : 'Alerts';
+  let scheduleType = isReportEnabled ? 'Report' : 'Alert';
+  if (isSmsEnabled) {
+    title = t('SMS Alert');
+    titlePlural = t('SMS alerts');
+    pathName = 'SMS Alerts';
+    scheduleType = 'SMS Alert';
+  }
   const initialFilters = useMemo(
     () => [
       {
         id: 'type',
         operator: FilterOperator.Equals,
-        value: isReportEnabled ? 'Report' : 'Alert',
+        value: scheduleType,
       },
     ],
-    [isReportEnabled],
+    [scheduleType],
   );
   const {
     state: {
@@ -179,7 +188,7 @@ function AlertList({
     if (bulkSelectEnabled && canDelete) {
       toggleBulkSelect();
     }
-  }, [isReportEnabled]);
+  }, [isReportEnabled, isSmsEnabled]);
 
   const handleAlertDelete = ({ id, name }: AlertObject) => {
     SupersetClient.delete({
@@ -326,6 +335,7 @@ function AlertList({
           <AlertStatusIcon
             state={lastState}
             isReportEnabled={isReportEnabled}
+            isSms={isSmsEnabled}
           />
         ),
         accessor: 'last_state',
@@ -433,7 +443,9 @@ function AlertList({
           const handleDelete = () => setCurrentAlertDeleting(original);
           const handleSendNow = () => handleBulkSendNow([original]);
           const handleGotoExecutionLog = () =>
-            history.push(`/${original.type.toLowerCase()}/${original.id}/log`);
+            history.push(
+              `/${original.type.toLowerCase().replace(/\s/g, '')}/${original.id}/log`,
+            );
 
           const allowEdit =
             original.owners.map((o: Owner) => o.id).includes(user.userId) ||
@@ -491,7 +503,7 @@ function AlertList({
         hidden: true,
       },
     ],
-    [canDelete, canEdit, isReportEnabled, toggleActive],
+    [canDelete, canEdit, isReportEnabled, isSmsEnabled, toggleActive],
   );
 
   const subMenuButtons: SubMenuProps['buttons'] = [];
@@ -629,6 +641,13 @@ function AlertList({
             usesRouter: true,
             'data-test': 'report-list',
           },
+          {
+            name: 'SMS Alerts',
+            label: t('SMS Alerts'),
+            url: '/smsalert/list/',
+            usesRouter: true,
+            'data-test': 'sms-alert-list',
+          },
         ]}
         buttons={subMenuButtons}
       >
@@ -647,6 +666,7 @@ function AlertList({
         }}
         show={alertModalOpen}
         isReport={isReportEnabled}
+        isSms={isSmsEnabled}
         key={currentAlert?.id || generateKey()}
       />
       {currentAlertDeleting && (

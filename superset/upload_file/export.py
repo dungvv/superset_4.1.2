@@ -179,7 +179,7 @@ TEMPLATE_TEXT = {
         "notes": [
             "Fill in the data in the 'Template' sheet (row 1 is the column names, data starts from row 2; delete the sample rows first), then upload this file.",
             "Only transID and date are required. The other columns are optional (they can be empty, or left out); columns that are not in the template are ignored. Column names are case-insensitive and can be in any order.",
-            "The date column must be in the format dd/mm/yyyy HH:MM:SS or dd/mm/yyyy HH:MM (day first, day and month with 2 digits); yyyy-mm-dd HH:MM:SS is also accepted.",
+            "The date column must be dd/mm/yyyy or yyyy/mm/dd, with or without the time HH:MM:SS (e.g. 25/11/2026 14:30:05, 2026/11/25 14:30:05 or 25/11/2026). Day and month have 2 digits. Without a time, 00:00:00 is used.",
             "Only the first sheet of the uploaded file is read.",
             "Columns marked with * are required.",
         ],
@@ -194,7 +194,7 @@ TEMPLATE_TEXT = {
         "notes": [
             "Điền dữ liệu vào sheet 'Template' (dòng 1 là tên cột, dữ liệu từ dòng 2; hãy xóa các dòng mẫu trước) rồi upload file này.",
             "Chỉ bắt buộc 2 cột transID và date. Các cột còn lại không bắt buộc (có thể để trống hoặc bỏ hẳn), cột không có trong template sẽ bị bỏ qua. Tên cột không phân biệt hoa thường, thứ tự bất kỳ.",
-            "Cột date phải đúng dạng dd/mm/yyyy HH:MM:SS hoặc dd/mm/yyyy HH:MM (ngày đứng trước, ngày và tháng đủ 2 chữ số); chấp nhận cả yyyy-mm-dd HH:MM:SS.",
+            "Cột date phải là dd/mm/yyyy hoặc yyyy/mm/dd, có hoặc không có giờ HH:MM:SS (ví dụ 25/11/2026 14:30:05, 2026/11/25 14:30:05 hoặc 25/11/2026). Ngày và tháng đủ 2 chữ số. Không có giờ thì lấy 00:00:00.",
             "File upload chỉ được đọc sheet đầu tiên.",
             "Các cột có dấu * là bắt buộc điền.",
         ],

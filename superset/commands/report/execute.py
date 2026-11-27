@@ -68,6 +68,7 @@ from superset.reports.models import (
     ReportState,
 )
 from superset.reports.notifications import create_notification
+from superset.utils.sms import render_sms_content
 from superset.reports.notifications.base import NotificationContent
 from superset.reports.notifications.exceptions import (
     NotificationError,
@@ -85,6 +86,8 @@ from superset.utils.slack import get_channels_with_search, SlackChannelTypes
 from superset.utils.urls import get_url_path
 
 logger = logging.getLogger(__name__)
+
+ALERT_TYPES = (ReportScheduleType.ALERT, ReportScheduleType.SMS_ALERT)
 
 
 def _build_send_now_time_range(as_of_date: str) -> str:
@@ -1617,12 +1620,37 @@ class BaseReportState:
         }
         return log_data
 
+    def _get_sms_notification_content(self) -> NotificationContent:
+        """
+        SMS alerts have no screenshot nor attachment, only the text built from the
+        configured template and the row returned by the alert query.
+        """
+        extra = self._report_schedule.extra or {}
+        row = json.loads(self._report_schedule.last_value_row_json or "{}")
+        return NotificationContent(
+            name=self._report_schedule.name,
+            text=render_sms_content(extra.get("sms_content") or "", row),
+            header_data={
+                "notification_type": self._report_schedule.type,
+                "notification_source": None,
+                "notification_format": None,
+                "chart_id": None,
+                "dashboard_id": None,
+                "owners": self._report_schedule.owners,
+                "slack_channels": None,
+            },
+            report_schedule=self._report_schedule,
+        )
+
     def _get_notification_content(self) -> NotificationContent:
         """
         Gets a notification content, this is composed by a title and a screenshot
 
         :raises: ReportScheduleScreenshotFailedError
         """
+        if self._report_schedule.type == ReportScheduleType.SMS_ALERT:
+            return self._get_sms_notification_content()
+
         csv_data = None
         screenshot_data = []
         pdf_data = None
@@ -1769,7 +1797,11 @@ class BaseReportState:
         :raises: CommandException
         """
         header_data = self._get_log_data()
-        url = self._get_url(user_friendly=True)
+        url = (
+            None
+            if self._report_schedule.type == ReportScheduleType.SMS_ALERT
+            else self._get_url(user_friendly=True)
+        )
         logger.info(
             "header_data in notifications for alerts and reports %s, taskid, %s",
             header_data,
@@ -1857,7 +1889,7 @@ class ReportNotTriggeredErrorState(BaseReportState):
         self.update_report_schedule_and_log(ReportState.WORKING)
         try:
             # If it's an alert check if the alert is triggered
-            if self._report_schedule.type == ReportScheduleType.ALERT:
+            if self._report_schedule.type in ALERT_TYPES:
                 if not AlertCommand(self._report_schedule).run():
                     self.update_report_schedule_and_log(ReportState.NOOP)
                     return
@@ -1933,7 +1965,7 @@ class ReportSuccessState(BaseReportState):
     current_states = [ReportState.SUCCESS, ReportState.GRACE]
 
     def next(self) -> None:
-        if self._report_schedule.type == ReportScheduleType.ALERT:
+        if self._report_schedule.type in ALERT_TYPES:
             if self.is_in_grace_period():
                 self.update_report_schedule_and_log(
                     ReportState.GRACE,

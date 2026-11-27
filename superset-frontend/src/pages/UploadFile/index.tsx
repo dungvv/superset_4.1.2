@@ -46,9 +46,12 @@ const Content = styled.div`
       gap: ${theme.gridUnit * 2}px; margin-top: ${theme.gridUnit * 3}px; }
     .template-row { display: flex; justify-content: space-between;
       align-items: center; gap: ${theme.gridUnit * 3}px;
-      .type-select { display: flex; align-items: center;
-        gap: ${theme.gridUnit * 2}px; .ant-select { width: 240px; } }
-      .type-label { font-weight: ${theme.typography.weights.bold}; }
+      .type-select { display: flex; flex-flow: row nowrap;
+        align-items: center; gap: ${theme.gridUnit * 2}px;
+        > div:not(.type-label) { flex: 0 0 240px; width: 240px; }
+        .ant-select { width: 100%; } }
+      .type-label { font-weight: ${theme.typography.weights.bold};
+        white-space: nowrap; }
       margin-bottom: ${theme.gridUnit * 3}px; }
     .note { text-align: right; color: ${theme.colors.error.base};
       margin-top: ${theme.gridUnit * 2}px; font-size: ${
@@ -76,6 +79,7 @@ const DropZone = styled.div<{ active: boolean }>`
       margin-bottom: ${theme.gridUnit * 3}px; }
     .dz-actions { display: flex; justify-content: center;
       gap: ${theme.gridUnit * 2}px; }
+    &.disabled { cursor: not-allowed; .dz-icon, .dz-title { opacity: 0.5; } }
   `}
 `;
 
@@ -104,10 +108,12 @@ const TableToolbar = styled.div`
     margin-bottom: ${theme.gridUnit * 3}px;
     .title { font-weight: ${theme.typography.weights.bold};
       font-size: ${theme.typography.sizes.l}px; }
-    .rows { display: flex; align-items: center; gap: ${theme.gridUnit * 2}px;
-      .ant-select { width: 80px; } }
+    .rows { display: flex; flex-flow: row nowrap; align-items: center;
+      gap: ${theme.gridUnit * 2}px; white-space: nowrap;
+      > div:not(.summary) { flex: 0 0 80px; width: 80px; }
+      .ant-select { width: 100%; } }
     .summary { color: ${theme.colors.grayscale.base};
-      margin-right: ${theme.gridUnit * 4}px; }
+      margin-right: ${theme.gridUnit * 4}px; white-space: nowrap; }
   `}
 `;
 
@@ -474,7 +480,8 @@ function UploadFile({ addDangerToast, addSuccessToast }: any) {
               </FileRow>
             ) : (
               <DropZone
-                active={dragging}
+                active={dragging && !!selectedType}
+                className={selectedType ? undefined : 'disabled'}
                 onClick={() =>
                   selectedType
                     ? inputRef.current?.click()
@@ -489,7 +496,9 @@ function UploadFile({ addDangerToast, addSuccessToast }: any) {
               >
                 <Icons.Download className="dz-icon" iconSize="xxl" />
                 <div className="dz-title">{t('Drag & drop file here')}</div>
-                <Button buttonStyle="primary">{t('Choose file')}</Button>
+                <Button buttonStyle="primary" disabled={!selectedType}>
+                  {t('Choose file')}
+                </Button>
               </DropZone>
             )}
             <div className="note">

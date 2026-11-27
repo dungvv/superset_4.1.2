@@ -41,15 +41,15 @@ const Body = styled.div`
     .title { font-size: ${theme.typography.sizes.l}px;
       font-weight: ${theme.typography.weights.bold};
       margin-bottom: ${theme.gridUnit * 3}px; }
-    .filters { display: flex; flex-wrap: nowrap; justify-content: center;
+    .filters { display: flex; flex-wrap: wrap; justify-content: flex-start;
       align-items: center; gap: ${theme.gridUnit * 2}px;
-      margin-bottom: ${theme.gridUnit * 3}px; }
+      margin-bottom: ${theme.gridUnit * 4}px; }
     .filters .field { width: 180px; flex: 0 0 auto; }
     .filters .field.range { width: 280px; }
     .filters .ant-select, .filters .ant-input-affix-wrapper,
     .filters .ant-picker { width: 100%; }
-    .actions { display: flex; justify-content: center;
-      gap: ${theme.gridUnit * 2}px; margin-bottom: ${theme.gridUnit * 4}px; }
+    .filters .actions { display: flex; flex: 0 0 auto;
+      gap: ${theme.gridUnit * 2}px; }
     .count { display: block; text-align: center;
       font-weight: ${theme.typography.weights.bold}; }
     .count.ts { color: #006100; }
@@ -79,13 +79,11 @@ interface HistoryRow {
   user: string;
   check_date: string;
   file_name: string;
-  result_file_name: string;
+  partner_name: string[];
   total: number | null;
   ts: number | null;
   ta: number | null;
   tf: number | null;
-  // seconds
-  duration: number | null;
   status: 'success' | 'fail_upload' | 'fail_process' | '';
   fail_message: string;
   can_download: boolean;
@@ -102,13 +100,19 @@ interface Filters {
   service?: string;
   user: string;
   fileName: string;
+  partner: string[];
   // Check Date range, YYYY-MM-DD (Vietnam days)
   dates: [string, string] | null;
   status?: string;
 }
 
 const DEFAULT_ORDER: Order = { column: 'check_date', direction: 'desc' };
-const NO_FILTERS: Filters = { user: '', fileName: '', dates: null };
+const NO_FILTERS: Filters = {
+  user: '',
+  fileName: '',
+  partner: [],
+  dates: null,
+};
 
 const SERVICE_OPTIONS = BUSINESS_TYPES.map(b => ({
   value: b.value,
@@ -116,8 +120,8 @@ const SERVICE_OPTIONS = BUSINESS_TYPES.map(b => ({
 }));
 const STATUS_OPTIONS = [
   { value: 'success', label: t('Success') },
-  { value: 'fail_upload', label: t('Upload failed') },
-  { value: 'fail_process', label: t('Processing failed') },
+  { value: 'fail_upload', label: t('UPLOAD FAILED') },
+  { value: 'fail_process', label: t('SYSTEM FAILED') },
 ];
 
 const withBlankRows = (rows: HistoryRow[]): HistoryRow[] => [
@@ -129,12 +133,11 @@ const withBlankRows = (rows: HistoryRow[]): HistoryRow[] => [
     user: '',
     check_date: '',
     file_name: '',
-    result_file_name: '',
+    partner_name: [],
     total: null,
     ts: null,
     ta: null,
     tf: null,
-    duration: null,
     status: '' as const,
     fail_message: '',
     can_download: false,
@@ -144,8 +147,8 @@ const withBlankRows = (rows: HistoryRow[]): HistoryRow[] => [
 
 const STATUS_LABELS: Record<string, string> = {
   success: t('Success'),
-  fail_upload: t('Upload failed'),
-  fail_process: t('Processing failed'),
+  fail_upload: t('UPLOAD FAILED'),
+  fail_process: t('SYSTEM FAILED'),
 };
 
 const sortOrder = (order: Order, column: string) => {
@@ -170,6 +173,11 @@ export default function History({
   const [page, setPage] = useState(1);
   const [order, setOrder] = useState<Order>(DEFAULT_ORDER);
   const [loading, setLoading] = useState(false);
+  // The results are hidden until the user clicks Search
+  const [searched, setSearched] = useState(false);
+  const [partnerOptions, setPartnerOptions] = useState<
+    { value: string; label: string }[]
+  >([]);
 
   const load = useCallback(
     async (nextPage: number, nextOrder: Order, filters: Filters) => {
@@ -182,6 +190,8 @@ export default function History({
       if (filters.user.trim()) params.set('user', filters.user.trim());
       if (filters.fileName.trim())
         params.set('file_name', filters.fileName.trim());
+      if (filters.partner.length)
+        params.set('partner', filters.partner.join(','));
       if (filters.status) params.set('status', filters.status);
       if (filters.dates) {
         params.set('date_from', filters.dates[0]);
@@ -220,15 +230,31 @@ export default function History({
     [onError],
   );
 
-  // The panel is shown on the first step only: it loads when it appears
+  // Choices of the Partner filter: the partners found in the history
   useEffect(() => {
-    load(1, DEFAULT_ORDER, NO_FILTERS);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    SupersetClient.get({ endpoint: '/upload-file/api/partners' })
+      .then(({ json }) =>
+        setPartnerOptions(
+          (json.result as string[]).map(p => ({ value: p, label: p })),
+        ),
+      )
+      .catch(() => setPartnerOptions([]));
   }, []);
 
   const search = (filters: Filters) => {
+    setSearched(true);
     setApplied(filters);
     load(1, order, filters);
+  };
+
+  const reset = () => {
+    setDraft(NO_FILTERS);
+    setApplied(NO_FILTERS);
+    setSearched(false);
+    setRows([]);
+    setCount(0);
+    setPage(1);
+    setOrder(DEFAULT_ORDER);
   };
 
   const columns: ColumnsType<HistoryRow> = [
@@ -274,14 +300,17 @@ export default function History({
       ),
     },
     {
-      title: t('Result file name'),
-      dataIndex: 'result_file_name',
-      key: 'result_file_name',
-      render: (name: string) => (
-        <span className="message" title={name}>
-          {name}
-        </span>
-      ),
+      title: t('Partner name'),
+      dataIndex: 'partner_name',
+      key: 'partner_name',
+      render: (names: string[]) => {
+        const text = (names || []).join(', ');
+        return (
+          <span className="message" title={text}>
+            {text}
+          </span>
+        );
+      },
     },
     {
       title: t('Total row'),
@@ -305,18 +334,6 @@ export default function History({
           <span className={`count ${key}`}>{value ?? '-'}</span>
         ),
     })),
-    {
-      title: t('Duration'),
-      dataIndex: 'duration',
-      key: 'duration',
-      width: 90,
-      sorter: true,
-      sortOrder: sortOrder(order, 'duration'),
-      render: (value: number | null, row: HistoryRow) => {
-        if (row.blank) return null;
-        return value === null ? '-' : `${value} s`;
-      },
-    },
     {
       title: t('Status'),
       dataIndex: 'status',
@@ -398,6 +415,18 @@ export default function History({
             allowClear
           />
         </div>
+        <div className="field">
+          <Select
+            ariaLabel={t('Partner name')}
+            placeholder={t('Partner name')}
+            mode="multiple"
+            maxTagCount={1}
+            options={partnerOptions}
+            value={draft.partner}
+            onChange={v => setDraft({ ...draft, partner: v as string[] })}
+            allowClear
+          />
+        </div>
         <div className="field range">
           <RangePicker
             placeholder={[t('From date'), t('To date')]}
@@ -426,60 +455,57 @@ export default function History({
             allowClear
           />
         </div>
-      </div>
-      <div className="actions">
-        <Button buttonStyle="primary" onClick={() => search(draft)}>
-          {t('Search')}
-        </Button>
-        <Button
-          onClick={() => {
-            setDraft(NO_FILTERS);
-            search(NO_FILTERS);
-          }}
-        >
-          {t('Reset')}
-        </Button>
-      </div>
-      <Table<HistoryRow>
-        data={withBlankRows(rows)}
-        columns={columns}
-        size={TableSize.Small}
-        loading={loading}
-        usePagination={false}
-        sticky={false}
-        onChange={(_pagination, _filters, sorter) => {
-          const single = Array.isArray(sorter) ? sorter[0] : sorter;
-          const nextOrder: Order =
-            single?.order && single.columnKey
-              ? {
-                  column: String(single.columnKey),
-                  direction: single.order === 'ascend' ? 'asc' : 'desc',
-                }
-              : DEFAULT_ORDER;
-          load(1, nextOrder, applied);
-        }}
-      />
-      {count > 0 && (
-        <div className="total">
-          {t(
-            'Showing %s-%s of %s',
-            (page - 1) * PAGE_SIZE + 1,
-            Math.min(page * PAGE_SIZE, count),
-            count,
-          )}
+        <div className="actions">
+          <Button buttonStyle="primary" onClick={() => search(draft)}>
+            {t('Search')}
+          </Button>
+          <Button onClick={reset}>{t('Reset')}</Button>
         </div>
-      )}
-      {!loading && count === 0 && (
-        <div className="empty">{t('No history found')}</div>
-      )}
-      <div className="pager">
-        <Pagination
-          totalPages={pageCount}
-          currentPage={page}
-          onChange={(p: number) => load(p, order, applied)}
-          hideFirstAndLastPageLinks
-        />
       </div>
+      {searched && (
+        <>
+          <Table<HistoryRow>
+            data={withBlankRows(rows)}
+            columns={columns}
+            size={TableSize.Small}
+            loading={loading}
+            usePagination={false}
+            sticky={false}
+            onChange={(_pagination, _filters, sorter) => {
+              const single = Array.isArray(sorter) ? sorter[0] : sorter;
+              const nextOrder: Order =
+                single?.order && single.columnKey
+                  ? {
+                      column: String(single.columnKey),
+                      direction: single.order === 'ascend' ? 'asc' : 'desc',
+                    }
+                  : DEFAULT_ORDER;
+              load(1, nextOrder, applied);
+            }}
+          />
+          {count > 0 && (
+            <div className="total">
+              {t(
+                'Showing %s-%s of %s',
+                (page - 1) * PAGE_SIZE + 1,
+                Math.min(page * PAGE_SIZE, count),
+                count,
+              )}
+            </div>
+          )}
+          {!loading && count === 0 && (
+            <div className="empty">{t('No history found')}</div>
+          )}
+          <div className="pager">
+            <Pagination
+              totalPages={pageCount}
+              currentPage={page}
+              onChange={(p: number) => load(p, order, applied)}
+              hideFirstAndLastPageLinks
+            />
+          </div>
+        </>
+      )}
     </Body>
   );
 }

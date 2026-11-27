@@ -25,3 +25,5 @@ class ReportScheduleExtra(TypedDict):
     dashboard: DashboardPermalinkState
     # Dashboard tab ids to screenshot, one image per tab (empty = default view)
     dashboard_tabs: NotRequired[list[str]]
+    # SMS Alert message template, columns are referenced as {column_name}
+    sms_content: NotRequired[str]

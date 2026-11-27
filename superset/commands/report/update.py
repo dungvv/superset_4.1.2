@@ -99,7 +99,10 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
                 )
 
         # Validate if DB exists (for alerts)
-        if report_type == ReportScheduleType.ALERT and database_id:
+        if (
+            report_type in (ReportScheduleType.ALERT, ReportScheduleType.SMS_ALERT)
+            and database_id
+        ):
             if not (database := DatabaseDAO.find_by_id(database_id)):
                 exceptions.append(DatabaseNotFoundValidationError())
             self._properties["database"] = database
