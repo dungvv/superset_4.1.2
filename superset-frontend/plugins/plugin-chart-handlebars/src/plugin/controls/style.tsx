@@ -88,7 +88,7 @@ export const styleControlSetItem: ControlSetItem = {
 
     validators: [],
     mapStateToProps: ({ controls, common }) => ({
-      value: controls?.handlebars_template?.value,
+      value: controls?.styleTemplate?.value,
       htmlSanitization: common?.conf?.HTML_SANITIZATION ?? true,
     }),
   },
