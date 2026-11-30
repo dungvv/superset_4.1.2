@@ -176,7 +176,9 @@ FEATURE_FLAGS = {
 # ---------------------------------------------------------------------------
 # Report execution
 # ---------------------------------------------------------------------------
-# Same as prod: scheduled reports and cache warmup run as admin.
+# Same as prod, accepted risk (plan 11b): scheduled reports and cache warmup
+# run as admin, so a report creator receives data rendered past their RLS.
+# Tighter option: [ExecutorType.OWNER], after fixing owners without access.
 ALERT_REPORTS_EXECUTORS = [FixedExecutor("admin")]
 CACHE_WARMUP_EXECUTORS = [FixedExecutor("admin")]
 # Keep CURRENT_USER: the export_report API renders with it, and admin here
