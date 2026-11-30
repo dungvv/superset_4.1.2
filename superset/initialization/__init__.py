@@ -143,6 +143,16 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
         celery_app.Task = AppContextTask
 
+    def sync_upload_file_permissions(self) -> None:
+        """Create the Upload file permission and give it to the roles that need it."""
+        try:
+            from superset.security import role_upload_file
+
+            role_upload_file.sync_permissions()
+        except Exception:  # pylint: disable=broad-except
+            # e.g. database not ready / not migrated yet: never block start-up
+            logger.warning("Could not sync the Upload file permissions", exc_info=True)
+
     def init_views(self) -> None:
         #
         # We're doing local imports, as several of them import
@@ -448,6 +458,13 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_view_no_menu(TagView)
         appbuilder.add_view_no_menu(ReportView)
         appbuilder.add_view_no_menu(SmsAlertView)  # Unitel: /smsalert/ list
+        from superset.views.upload_file import UploadFileView
+
+        # Unitel: no FAB menu entry (it would need a second "menu access"
+        # permission); views/base.py adds the top level tab for the roles that
+        # hold "can access on UploadFile".
+        appbuilder.add_view_no_menu(UploadFileView)
+        self.sync_upload_file_permissions()
         appbuilder.add_view_no_menu(RedirectView)
         appbuilder.add_view_no_menu(RoleRestAPI)
         appbuilder.add_view_no_menu(UserInfoView)

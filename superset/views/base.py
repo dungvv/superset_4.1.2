@@ -267,6 +267,26 @@ def get_environment_tag() -> dict[str, Any]:
     return env_tag or {}
 
 
+def with_upload_file_menu(menu: list[Any]) -> list[Any]:
+    """Add the top level "Upload File" tab (after Dashboards, Charts, Datasets, SQL).
+
+    The page is not a FAB menu entry (that would need a second "menu access"
+    permission): the entry is added here, from the single permission
+    ``can access on UploadFile``. This data is sent with every page, the React
+    ones and the Flask-AppBuilder ones (List Roles, List Users...), which do not
+    receive the permissions of the user.
+    """
+    if not security_manager.has_access("can_access", "UploadFile"):
+        return menu
+    entry = {
+        "name": "Upload File",
+        "icon": "fa-upload",
+        "label": __("Upload File"),
+        "url": "/upload-file/",
+    }
+    return [*menu, entry]
+
+
 def menu_data(user: User) -> dict[str, Any]:
     languages = {
         lang: {**appbuilder.languages[lang], "url": appbuilder.get_url_for_locale(lang)}
@@ -280,7 +300,7 @@ def menu_data(user: User) -> dict[str, Any]:
     version_metadata = get_version_metadata()
 
     return {
-        "menu": appbuilder.menu.get_data(),
+        "menu": with_upload_file_menu(appbuilder.menu.get_data()),
         "brand": {
             "path": app.config["LOGO_TARGET_PATH"] or url_for("Superset.welcome"),
             "icon": appbuilder.app_icon,
