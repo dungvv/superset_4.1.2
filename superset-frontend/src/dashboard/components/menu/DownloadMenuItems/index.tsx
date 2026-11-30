@@ -38,6 +38,10 @@ import {
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 
 import { DownloadScreenshotFormat } from './types';
+import {
+  downloadDashboardAsExcel,
+  downloadDashboardAsWord,
+} from './reportExport';
 
 export interface UseDownloadMenuItemsProps {
   pdfMenuItemTitle: string;
@@ -64,7 +68,8 @@ export const useDownloadMenuItems = (
     userCanExport,
   } = props;
 
-  const { addDangerToast, addSuccessToast } = useToasts();
+  const { addDangerToast, addSuccessToast, addInfoToast } = useToasts();
+  const toasts = { addDangerToast, addSuccessToast, addInfoToast };
   const SCREENSHOT_NODE_SELECTOR = '.dashboard';
 
   const isWebDriverScreenshotEnabled =
@@ -193,8 +198,24 @@ export const useDownloadMenuItems = (
       : []),
   ];
 
+  // Unitel: report export filled from the dashboard's Word/Excel template
+  const reportMenuItems: MenuItem[] = [
+    {
+      key: 'download-word',
+      label: t('Download as Word'),
+      onClick: () => downloadDashboardAsWord(dashboardId, dashboardTitle, toasts),
+    },
+    {
+      key: 'download-excel',
+      label: t('Download as Excel'),
+      onClick: () =>
+        downloadDashboardAsExcel(dashboardId, dashboardTitle, toasts),
+    },
+  ];
+
   const children: MenuItem[] = [
     ...screenshotMenuItems,
+    ...reportMenuItems,
     { type: 'divider', key: 'export-divider' },
     ...exportMenuItems,
   ];
