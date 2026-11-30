@@ -1369,15 +1369,20 @@ class BaseReportState:
 
         # Render the dashboard on the tabs picked in the report config
         if active_tabs:
+            tab_state: dict[str, Any] = {
+                **(self._report_schedule.extra.get("dashboard") or {}),
+                "activeTabs": active_tabs,
+            }
+            # the report's own dashboard filters (6.1 extra.dashboard.nativeFilters)
+            # apply to every captured tab, as on the upstream single-tab path
+            if self._report_schedule.extra.get("dashboard"):
+                native_filter_params, _ = (
+                    self._report_schedule.get_native_filters_params()
+                )
+                tab_state["urlParams"] = [["native_filters", native_filter_params]]
             permalink_key = CreateDashboardPermalinkCommand(
                 dashboard_id=str(self._report_schedule.dashboard.uuid),
-                state=cast(
-                    DashboardPermalinkState,
-                    {
-                        **(self._report_schedule.extra.get("dashboard") or {}),
-                        "activeTabs": active_tabs,
-                    },
-                ),
+                state=cast(DashboardPermalinkState, tab_state),
             ).run()
             return get_url_path("Superset.dashboard_permalink", key=permalink_key)
 
