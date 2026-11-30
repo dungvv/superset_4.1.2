@@ -131,6 +131,7 @@ from superset.security.guest_token import GuestUser
 from superset.tasks.report_export import (
     generate_dashboard_report,
     report_cache_key,
+    report_cache_prefix,
     set_report_state,
     STATUS_FAILED,
     STATUS_PENDING,
@@ -142,7 +143,7 @@ from superset.tasks.thumbnails import (
 )
 from superset.tasks.utils import get_current_user
 from superset.utils import json
-from superset.utils.core import parse_boolean_string
+from superset.utils.core import get_user_id, parse_boolean_string
 from superset.utils.file import get_filename
 from superset.utils.hashing import hash_from_dict
 from superset.utils.pdf import build_pdf_from_screenshots
@@ -169,6 +170,9 @@ from superset.views.filters import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Biggest Unitel dashboard has ~40 charts; caps the request body we accept
+WORD_EXPORT_MAX_CHARTS = 300
 
 
 def _build_docx_content_disposition(filename: str) -> str:
@@ -2346,6 +2350,13 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
             data = request.json
             if not data or not data.get("charts"):
                 return self.response_400(message="No charts provided")
+            if (
+                not isinstance(data["charts"], list)
+                or len(data["charts"]) > WORD_EXPORT_MAX_CHARTS
+            ):
+                return self.response_400(
+                    message=f"At most {WORD_EXPORT_MAX_CHARTS} charts can be exported"
+                )
 
             charts = data["charts"]
             dashboard_title = data.get("dashboard_title", "Dashboard Export")
@@ -2427,9 +2438,9 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
                 },
             )
 
-        except Exception as e:
+        except Exception:  # pylint: disable=broad-except
             logger.exception("Error generating Word document")
-            return self.response_500(message=str(e))
+            return self.response_500(message="Could not generate the Word document")
 
     @expose("/<id_or_slug>/export_report/", methods=("POST",))
     @protect()
@@ -2529,6 +2540,7 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
 
         cache_key = report_cache_key(
             dashboard.id,
+            get_user_id(),
             hash_from_dict(
                 {
                     "url": dashboard_url,
@@ -2595,10 +2607,14 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
                 $ref: '#/components/responses/500'
         """
         try:
-            DashboardDAO.get_by_id_or_slug(id_or_slug)
+            dashboard = DashboardDAO.get_by_id_or_slug(id_or_slug)
         except DashboardAccessDeniedError:
             return self.response_403()
         except DashboardNotFoundError:
+            return self.response_404()
+
+        # the key must belong to this dashboard and to the caller
+        if not cache_key.startswith(report_cache_prefix(dashboard.id, get_user_id())):
             return self.response_404()
 
         state = thumbnail_cache.get(cache_key) if thumbnail_cache else None

@@ -35,8 +35,19 @@ STATUS_READY = "ready"
 STATUS_FAILED = "failed"
 
 
-def report_cache_key(dashboard_id: int, digest: str, export_format: str) -> str:
-    return f"dashboard_report/{dashboard_id}/{export_format}/{digest}"
+def report_cache_prefix(dashboard_id: int, user_id: Optional[int]) -> str:
+    """Reports are scoped to the dashboard AND the requesting user.
+
+    The render runs as that user (RLS, permissions), so it must never be served
+    to someone else, nor through another dashboard's access check.
+    """
+    return f"dashboard_report/{dashboard_id}/{user_id}/"
+
+
+def report_cache_key(
+    dashboard_id: int, user_id: Optional[int], digest: str, export_format: str
+) -> str:
+    return f"{report_cache_prefix(dashboard_id, user_id)}{export_format}/{digest}"
 
 
 def set_report_state(

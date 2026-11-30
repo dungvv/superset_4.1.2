@@ -129,19 +129,32 @@ def build_default_word_document(
     title_para = doc.add_heading(dashboard_title, level=1)
     title_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
-    max_row = max(chart.get("row", 0) for chart in charts) + 1
-    max_col = max(chart.get("col", 0) for chart in charts) + 1
+    def position(chart: dict[str, Any], key: str) -> int:
+        try:
+            return int(chart.get(key, 0))
+        except (TypeError, ValueError):
+            return 0
+
+    # row/col come from the client: compact them to their distinct values so the
+    # grid is sized by the number of charts, never by the raw indices
+    row_index = {
+        r: i for i, r in enumerate(sorted({position(c, "row") for c in charts}))
+    }
+    col_index = {
+        c: i for i, c in enumerate(sorted({position(ch, "col") for ch in charts}))
+    }
+    max_row, max_col = len(row_index), len(col_index)
 
     grid: list[list[list[dict[str, Any]] | None]] = [
         [None] * max_col for _ in range(max_row)
     ]
     for chart in charts:
-        row = chart.get("row", 0)
-        col = chart.get("col", 0)
-        if 0 <= row < max_row and 0 <= col < max_col:
-            if grid[row][col] is None:
-                grid[row][col] = []
-            grid[row][col].append(chart)
+        row = row_index[position(chart, "row")]
+        col = col_index[position(chart, "col")]
+        cell = grid[row][col]
+        if cell is None:
+            cell = grid[row][col] = []
+        cell.append(chart)
 
     table = doc.add_table(rows=0, cols=max_col)
     table.style = "Table Grid"
