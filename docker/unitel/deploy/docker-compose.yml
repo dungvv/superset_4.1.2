@@ -22,15 +22,21 @@ x-superset: &superset
     # - ./assets/TMPL_RP_DAY.docx:/app/templates/TMPL_RP_DAY.docx:ro
   networks: [superset6-net]
   restart: unless-stopped
-  depends_on: &deps
+  # Every Superset process waits for superset-init: on startup FAB creates its
+  # missing tables (ab_group* on a DB coming from 4.1.2), and processes
+  # starting together race on that and on the schema upgrade.
+  depends_on:
     db: {condition: service_healthy}
     redis: {condition: service_healthy}
+    superset-init: {condition: service_completed_successfully}
 
 x-worker-health: &worker-health
   test: ["CMD-SHELL", "celery -A superset.tasks.celery_app:app inspect ping -d celery@$$HOSTNAME"]
-  interval: 30s
-  timeout: 10s
+  # the celery CLI loads the whole Superset config first: 10s is too short
+  interval: 60s
+  timeout: 60s
   retries: 3
+  start_period: 120s
 
 services:
   db:
@@ -76,6 +82,9 @@ services:
     # not docker-init.sh: it creates an admin/admin user, risky on real data
     command: ["sh", "-c", "superset db upgrade && superset init"]
     restart: "no"
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
 
   superset:
     <<: *superset
@@ -88,9 +97,6 @@ services:
       GUNICORN_TIMEOUT: 600
       GUNICORN_KEEPALIVE: 2
     ports: ["8080:8088"]
-    depends_on:
-      <<: *deps
-      superset-init: {condition: service_completed_successfully}
 
   superset-worker-reports:
     <<: *superset
@@ -119,10 +125,15 @@ services:
     <<: *superset
     container_name: superset6_beat
     command: ["/app/docker/docker-bootstrap.sh", "beat"]
+    # the image's healthcheck curls the web server on 8088: beat has none
+    healthcheck: {disable: true}
 
   superset-worker-flower:
     <<: *superset
     container_name: superset6_flower
+    # Off by default: the official image has no `flower` package. Add it to
+    # Dockerfile.unitel, rebuild, then: docker compose --profile flower up -d
+    profiles: ["flower"]
     # Flower can control Celery tasks: refuses to start without a password,
     # and listens on the server's loopback only. From your machine:
     #   ssh -L 8082:127.0.0.1:8082 <server>  then open http://localhost:8082

@@ -23,7 +23,7 @@ RUN apt-get update \
 # Branch dependencies (python-docx) + prod DB drivers + Playwright/Chromium
 # for report screenshots (PLAYWRIGHT_REPORTS_AND_THUMBNAILS)
 RUN uv pip install --no-cache \
-        python-docx==1.2.0 psycopg2-binary==2.9.10 playwright==1.62.0 \
+        python-docx==1.2.0 psycopg2-binary==2.9.10 playwright==1.62.0 flower \
         cx-Oracle==8.3.0 oracledb pymssql==2.3.1 mysql-connector-python==8.2.0 \
     && playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
