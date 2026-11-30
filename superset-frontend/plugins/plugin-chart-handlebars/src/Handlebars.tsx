@@ -17,7 +17,7 @@
  * under the License.
  */
 import { styled } from '@apache-superset/core/theme';
-import { createRef, useMemo } from 'react';
+import { createRef, useLayoutEffect, useMemo, useRef } from 'react';
 // stylis: the CSS parser Emotion also uses (dependency of @emotion/cache)
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { compile, serialize, stringify } from 'stylis';
@@ -34,14 +34,18 @@ const NESTING_AT_RULES = new Set(['@media', '@supports']);
  * Siblings (`.scope ~ x`, `.scope + x`), pseudo-classes on the scope and
  * at-rules other than @media / @supports make it false.
  */
+const selectorInsideScope = (selector: string, scope: string) => {
+  if (!selector.startsWith(scope)) return false;
+  const rest = selector.slice(scope.length);
+  return rest === '' || /^(\s+(?![~+>\s])|\s*>\s*)\S/.test(rest);
+};
+
 const insideScope = (nodes: CssNode[], scope: string): boolean =>
   nodes.every(node => {
     if (node.type === 'rule') {
-      return (node.props as string[]).every(selector => {
-        if (!selector.startsWith(scope)) return false;
-        const rest = selector.slice(scope.length);
-        return rest === '' || /^(\s+(?![~+>\s])|\s*>\s*)\S/.test(rest);
-      });
+      return (node.props as string[]).every(selector =>
+        selectorInsideScope(selector, scope),
+      );
     }
     if (NESTING_AT_RULES.has(node.type)) {
       return insideScope(node.children as CssNode[], scope);
@@ -67,6 +71,36 @@ export const scopedChartCss = (
     return null;
   }
 };
+
+/**
+ * Second check, on the browser's own parse of the inserted stylesheet: every
+ * rule must still be a style rule inside the scope (or @media / @supports
+ * holding only such rules). Guards against any difference between how stylis
+ * serialized the CSS and how the browser reads it. Fails closed: a selector
+ * list is split on commas, so `:is(a, b)` rejects too.
+ */
+export const sheetInsideScope = (
+  rules: CSSRuleList | ArrayLike<CSSRule>,
+  scope: string,
+): boolean =>
+  Array.from(rules).every(rule => {
+    if ('selectorText' in rule && !('cssRules' in rule && (rule as any).cssRules?.length)) {
+      return (rule as CSSStyleRule).selectorText
+        .split(',')
+        .every(selector => selectorInsideScope(selector.trim(), scope));
+    }
+    if (
+      typeof CSSMediaRule !== 'undefined' && rule instanceof CSSMediaRule
+    ) {
+      return sheetInsideScope(rule.cssRules, scope);
+    }
+    if (
+      typeof CSSSupportsRule !== 'undefined' && rule instanceof CSSSupportsRule
+    ) {
+      return sheetInsideScope(rule.cssRules, scope);
+    }
+    return false;
+  });
 
 const Styles = styled.div<HandlebarsStylesProps>`
   padding: ${({ theme }) => theme.sizeUnit * 4}px;
@@ -95,10 +129,19 @@ export default function Handlebars(props: HandlebarsProps) {
     : null;
 
   const rootElem = createRef<HTMLDivElement>();
+  const styleElem = useRef<HTMLStyleElement>(null);
+  // before paint: drop the chart CSS if the browser reads any rule as
+  // reaching outside the chart
+  useLayoutEffect(() => {
+    const sheet = styleElem.current?.sheet;
+    if (sheet && !sheetInsideScope(sheet.cssRules, `.${scopeClass}`)) {
+      styleElem.current!.textContent = '';
+    }
+  }, [chartCss, scopeClass]);
 
   return (
     <Styles ref={rootElem} className={scopeClass} height={height} width={width}>
-      {chartCss && <style>{chartCss}</style>}
+      {chartCss && <style ref={styleElem}>{chartCss}</style>}
       <HandlebarsViewer data={{ data }} templateSource={templateSource} />
     </Styles>
   );

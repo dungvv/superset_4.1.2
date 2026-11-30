@@ -168,3 +168,29 @@ test('style template rules are prefixed with the chart class', () => {
   // no rule of the chart CSS targets the bare page body
   expect(css).not.toMatch(/(^|\})body\{/);
 });
+
+test('browser-parse check rejects any rule outside the scope', () => {
+  // eslint-disable-next-line global-require
+  const { sheetInsideScope } = require('../src/Handlebars');
+  const parsed = (css: string) => {
+    const el = document.createElement('style');
+    el.textContent = css;
+    document.head.appendChild(el);
+    const rules = el.sheet!.cssRules;
+    const ok = sheetInsideScope(rules, '.hb-x');
+    el.remove();
+    return ok;
+  };
+  expect(parsed('.hb-x .a { color: red } .hb-x > .b { color: blue }')).toBe(
+    true,
+  );
+  expect(parsed('@media (max-width: 1px) { .hb-x .a { color: red } }')).toBe(
+    true,
+  );
+  expect(parsed('.hb-x .a { color: red } body { display: none }')).toBe(false);
+  expect(parsed('.hb-x ~ div { display: none }')).toBe(false);
+  expect(parsed('.hb-x + div { display: none }')).toBe(false);
+  expect(parsed('.hb-x .a, body { color: red }')).toBe(false);
+  expect(parsed('@media all { body { color: red } }')).toBe(false);
+  expect(parsed('@font-face { font-family: x; src: url(x.woff) }')).toBe(false);
+});

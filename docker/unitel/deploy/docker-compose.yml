@@ -5,7 +5,7 @@
 name: superset6
 
 x-superset: &superset
-  image: unitel/superset:6.1.0-u4
+  image: unitel/superset:6.1.0-u5
   env_file: .env
   environment: &env
     SUPERSET_CONFIG_PATH: /app/superset_config.py

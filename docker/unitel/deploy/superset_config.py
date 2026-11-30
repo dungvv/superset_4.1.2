@@ -289,10 +289,8 @@ TALISMAN_CONFIG = {
     **TALISMAN_CONFIG,
     "content_security_policy": {
         **TALISMAN_CONFIG["content_security_policy"],
-        # Handlebars charts compile their template with new Function()
-        # (chart 2027 and 13 others). Injected <script> tags stay blocked by
-        # the nonce; this only lets page code turn strings into code.
-        "script-src": ["'self'", "'strict-dynamic'", "'unsafe-eval'"],
+        # no 'unsafe-eval': the Handlebars plugin renders without eval
+        # (renderTemplate.ts), so the default script-src stays as is
         # the video wall embeds dashboards / charts of this same Superset
         "frame-src": ["'self'"],
         "frame-ancestors": ["'self'"],
