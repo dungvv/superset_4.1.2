@@ -176,6 +176,70 @@ function removeChartChromeFromClone(clone: HTMLElement) {
     .forEach(removeChartChromeForExport);
 }
 
+/**
+ * The page's @font-face rules with every font inlined as a data URL, built
+ * once per page load. dom-to-image re-downloads all fonts on every
+ * toPng() and clears its cache after each call; with all charts captured in
+ * parallel that is hundreds of requests, and over a slow link some exceed its
+ * 30 s timeout ("Status:0 while fetching resource: ...woff2"), leaving that
+ * chart image with a fallback font.
+ */
+let embeddedFontCss: { key: string; css: Promise<string> } | null = null;
+
+const toDataUrl = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+
+async function inlineFontFace(rule: CSSFontFaceRule): Promise<string> {
+  const base = rule.parentStyleSheet?.href || window.location.href;
+  let css = rule.cssText;
+  const urls = Array.from(css.matchAll(/url\(\s*(["']?)([^"')]+)\1\s*\)/g));
+  for (const [match, , url] of urls) {
+    if (!url.startsWith('data:')) {
+      try {
+        const response = await fetch(new URL(url, base).href);
+        if (response.ok) {
+          css = css.replace(
+            match,
+            `url("${await toDataUrl(await response.blob())}")`,
+          );
+        }
+      } catch {
+        // keep the url: that font falls back, the export still works
+      }
+    }
+  }
+  return css;
+}
+
+function getEmbeddedFontCss(): Promise<string> {
+  const rules: CSSFontFaceRule[] = [];
+  Array.from(document.styleSheets).forEach(sheet => {
+    try {
+      Array.from(sheet.cssRules).forEach(rule => {
+        if (rule.type === CSSRule.FONT_FACE_RULE) {
+          rules.push(rule as CSSFontFaceRule);
+        }
+      });
+    } catch {
+      // cross-origin stylesheet: rules not readable
+    }
+  });
+  // rebuilt only when the page's fonts change (e.g. a theme loads more)
+  const key = rules.map(rule => rule.cssText).join('\n');
+  if (embeddedFontCss?.key !== key) {
+    embeddedFontCss = {
+      key,
+      css: Promise.all(rules.map(inlineFontFace)).then(css => css.join('\n')),
+    };
+  }
+  return embeddedFontCss.css;
+}
+
 async function waitForDashboardRender() {
   window.dispatchEvent(new Event('resize'));
   await sleep(TAB_CAPTURE_RENDER_DELAY);
@@ -208,12 +272,22 @@ async function captureChartImage(
     undefined;
 
   try {
+    const fontCss = await getEmbeddedFontCss();
     const dataUrl = await domToImage.toPng(chartContainer, {
       width: contentWidth,
       height: contentHeight,
       style: EXPORT_CHART_HOLDER_STYLE,
-      onclone: removeChartChromeFromClone,
-    });
+      // fonts come from fontCss, downloaded once instead of once per chart
+      disableEmbedFonts: true,
+      onclone: (clone: HTMLElement) => {
+        removeChartChromeFromClone(clone);
+        if (fontCss) {
+          const fonts = document.createElement('style');
+          fonts.textContent = fontCss;
+          clone.appendChild(fonts);
+        }
+      },
+    } as any);
 
     return {
       image: dataUrl,

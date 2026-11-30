@@ -93,3 +93,39 @@ test('reports an error when the dashboard has no charts', async () => {
     'No charts found on this dashboard.',
   );
 });
+
+test('downloads each font once for all chart captures, not once per chart', async () => {
+  const fontStyle = document.createElement('style');
+  fontStyle.textContent =
+    "@font-face { font-family: Inter; src: url('/static/assets/inter.woff2') format('woff2'); }";
+  document.head.appendChild(fontStyle);
+  const fontFetch = jest.fn((_url: string) =>
+    Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(['f'])) }),
+  );
+  const originalFetch = global.fetch;
+  global.fetch = fontFetch as any;
+  try {
+    for (const name of ['A', 'B']) {
+      const done = downloadDashboardAsWord(7, name, toasts);
+      // eslint-disable-next-line no-await-in-loop
+      await jest.runAllTimersAsync();
+      // eslint-disable-next-line no-await-in-loop
+      await done;
+    }
+  } finally {
+    global.fetch = originalFetch;
+    fontStyle.remove();
+  }
+
+  const fontCalls = fontFetch.mock.calls.filter(([url]) =>
+    String(url).endsWith('inter.woff2'),
+  );
+  expect(fontCalls).toHaveLength(1);
+  const options = (domToImage.toPng as jest.Mock).mock.calls.at(-1)[1];
+  expect(options.disableEmbedFonts).toBe(true);
+  const clone = document.createElement('div');
+  options.onclone(clone);
+  expect(clone.querySelector('style')?.textContent).toContain(
+    'url("data:',
+  );
+});
