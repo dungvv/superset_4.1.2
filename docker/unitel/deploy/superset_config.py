@@ -269,14 +269,18 @@ JINJA_CONTEXT_ADDONS = {
 # Security: back on (prod had CSRF, sanitization and Talisman off).
 # If something breaks during acceptance, loosen that one thing only.
 # ---------------------------------------------------------------------------
-ENABLE_PROXY_FIX = True
+# Gunicorn is published directly on 8080 (no reverse proxy), so X-Forwarded-*
+# headers come from the client and must not be trusted. Turn it on (with
+# PROXY_FIX_CONFIG = the number of hops) only behind a proxy that overwrites
+# them, with 8080 closed to everything but that proxy.
+ENABLE_PROXY_FIX = False
 WTF_CSRF_ENABLED = True
-# Handlebars charts need inline CSS: allow style/class, everything else
-# (scripts, event handlers) is still stripped
+# Handlebars charts need inline CSS: allow the style/class attributes. <style>
+# blocks stay stripped (they could restyle the whole page), as do scripts and
+# event handlers.
 HTML_SANITIZATION = True
 HTML_SANITIZATION_SCHEMA_EXTENSIONS = {
     "attributes": {"*": ["style", "className", "class"]},
-    "tagNames": ["style"],
 }
 TALISMAN_ENABLED = True
 TALISMAN_CONFIG = {
