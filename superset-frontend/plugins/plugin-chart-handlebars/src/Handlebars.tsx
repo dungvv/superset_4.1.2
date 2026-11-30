@@ -21,31 +21,42 @@ import { createRef } from 'react';
 import { HandlebarsViewer } from './components/Handlebars/HandlebarsViewer';
 import { HandlebarsProps, HandlebarsStylesProps } from './types';
 
-// a quoted string with nothing the CSS parser could read as structure
-const PLAIN_STRING = /"[^"{};\\\n]*"|'[^'{};\\\n]*'/g;
+// stylis is the CSS parser Emotion uses (dependency of @emotion/cache)
+// eslint-disable-next-line import/no-extraneous-dependencies
+import { compile } from 'stylis';
+
+type CssNode = { type: string; props: string[] | string; children: unknown };
+
+const SCOPE = '.__chart_scope__';
+const NESTING_AT_RULES = new Set(['@media', '@supports']);
+
+const insideScope = (nodes: CssNode[]): boolean =>
+  nodes.every(node => {
+    if (node.type === 'rule') {
+      return (node.props as string[]).every(
+        selector => selector === SCOPE || selector.startsWith(`${SCOPE} `),
+      );
+    }
+    if (NESTING_AT_RULES.has(node.type)) {
+      return insideScope(node.children as CssNode[]);
+    }
+    return node.type === 'comm';
+  });
 
 /**
- * The chart's own CSS (style template), safe to scope, or null (CSS dropped)
- * when it could close the chart scope early and reach the whole page
- * (`} body {...}`). Fails closed: comments are removed first (an unclosed
- * one rejects), quoted strings may not hold braces, `;`, `\` or newlines,
- * any other quote or a backslash rejects, then braces must balance without
- * going below zero. What is checked is exactly what is returned. @import is
- * removed.
+ * The chart's own CSS (style template), or null (CSS dropped) when any part
+ * of it would apply outside the chart. The check uses the parser Emotion
+ * itself applies (stylis): the CSS is compiled under a marker scope and every
+ * resulting rule must stay inside it, so comment or string tricks such as
+ * `//{` + newline + `} body {...}` cannot slip past it. At-rules other than
+ * @media / @supports (@import, @font-face, @keyframes...) are rejected.
  */
 export const scopedChartCss = (css: string): string | null => {
-  let cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  if (cleaned.includes('/*') || cleaned.includes('\\')) return null;
-  cleaned = cleaned.replace(/@import[^;{}]*;?/gi, '');
-  const structure = cleaned.replace(PLAIN_STRING, '""');
-  if (/["'][^"']|[^"']["']/.test(structure.replace(/""/g, ''))) return null;
-  let depth = 0;
-  for (const char of structure) {
-    if (char === '{') depth += 1;
-    if (char === '}') depth -= 1;
-    if (depth < 0) return null;
+  try {
+    return insideScope(compile(`${SCOPE}{${css}}`)) ? css : null;
+  } catch {
+    return null;
   }
-  return depth === 0 ? cleaned : null;
 };
 
 const Styles = styled.div<HandlebarsStylesProps & { chartCss: string }>`

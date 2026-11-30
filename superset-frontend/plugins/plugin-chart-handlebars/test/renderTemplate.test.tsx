@@ -108,20 +108,29 @@ test('style template stays inside the chart scope', () => {
   expect(scopedChartCss('.a { color: red; } .b:hover { x: 1 }')).toBe(
     '.a { color: red; } .b:hover { x: 1 }',
   );
-  expect(scopedChartCss('@import url(x.css); .a {}')).toBe(' .a {}');
+  expect(scopedChartCss('@import url(x.css); .a {}')).toBe(null);
+  expect(scopedChartCss('@media (max-width: 1px) { .a { b: 1 } }')).not.toBe(
+    null,
+  );
+  expect(scopedChartCss('@font-face { font-family: x }')).toBe(null);
+  // stylis line comments: the way the previous counter was bypassed
+  expect(scopedChartCss('//{\n} body { display: none }')).toBe(null);
   expect(scopedChartCss('} body { display: none } .a {')).toBeNull();
-  expect(scopedChartCss('.a { color: red; ')).toBeNull();
-  // braces hidden from a naive counter must not escape the scope
+  // unclosed: stylis closes it inside the scope, no escape
+  expect(scopedChartCss('.a { color: red; ')).not.toBeNull();
+  // anything the CSS parser would apply outside the chart is rejected
   expect(scopedChartCss('/*{*/} body { display: none }')).toBe(null);
   expect(scopedChartCss('.a { content: "{" } } body { x: 1 } .b {')).toBe(null);
-  expect(scopedChartCss(".a { content: '}' }")).toBe(null);
-  expect(scopedChartCss('.a { content: "\\7d" }')).toBe(null);
-  expect(scopedChartCss('.a { color: red } /* open')).toBe(null);
-  expect(scopedChartCss('.a { content: "x } y" }')).toBe(null);
+  // strings / escapes / open comments the parser keeps inside the scope are fine
+  expect(scopedChartCss(".a { content: '}' }")).not.toBe(null);
+  expect(scopedChartCss('.a { content: "x } y" }')).not.toBe(null);
+  expect(scopedChartCss('.a { color: red } /* open } body { x: 1 }')).not.toBe(
+    null,
+  );
   // normal CSS, comments and plain strings are kept
   expect(
     scopedChartCss('/* c */ .a { font-family: "Inter", \'Arial\'; }'),
-  ).toBe(' .a { font-family: "Inter", \'Arial\'; }');
+  ).toBe('/* c */ .a { font-family: "Inter", \'Arial\'; }');
 });
 
 test('style template rules are prefixed with the chart class', () => {
