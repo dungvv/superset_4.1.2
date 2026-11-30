@@ -252,3 +252,28 @@ def test_report_cache_key_is_scoped_to_dashboard_and_user() -> None:
     assert key.startswith(report_cache_prefix(7, 42))
     assert not key.startswith(report_cache_prefix(7, 43))
     assert not key.startswith(report_cache_prefix(70, 42))
+
+
+def test_video_wall_template_escapes_chart_titles() -> None:
+    from pathlib import Path
+
+    from jinja2 import Environment, FileSystemLoader
+
+    import superset
+
+    templates = Path(superset.__file__).parent / "templates"
+    env = Environment(loader=FileSystemLoader(templates), autoescape=True)
+    html = env.get_template("superset/video_wall.html").render(
+        superset_url="http://x",
+        charts=[{"id": 1, "title": "</script><script>alert(1)</script>"}],
+        rotation_interval=30,
+        dashboard_title="T",
+    )
+    script = html.split("const CHARTS = ", 1)[1].split(";", 1)[0]
+    assert "</script>" not in script
+    assert "\\u003c/script\\u003e" in script
+
+
+def test_video_wall_requires_login(client: Any) -> None:
+    response = client.get("/superset/video-wall/?charts=1,2")
+    assert response.status_code in (302, 401)

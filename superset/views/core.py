@@ -22,6 +22,7 @@ import logging
 import os
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable, cast
 from urllib import parse
 
@@ -54,7 +55,10 @@ from superset import (
 from superset.async_events.async_query_manager import AsyncQueryTokenException
 from superset.commands.chart.exceptions import ChartNotFoundError
 from superset.commands.chart.warm_up_cache import ChartWarmUpCacheCommand
-from superset.commands.dashboard.exceptions import DashboardAccessDeniedError
+from superset.commands.dashboard.exceptions import (
+    DashboardAccessDeniedError,
+    DashboardNotFoundError,
+)
 from superset.commands.dashboard.permalink.get import GetDashboardPermalinkCommand
 from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.commands.explore.form_data.create import CreateFormDataCommand
@@ -64,6 +68,7 @@ from superset.commands.explore.permalink.get import GetExplorePermalinkCommand
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.daos.chart import ChartDAO
+from superset.daos.dashboard import DashboardDAO
 from superset.daos.datasource import DatasourceDAO
 from superset.dashboards.permalink.exceptions import DashboardPermalinkGetFailedError
 from superset.exceptions import (
@@ -960,3 +965,58 @@ class Superset(BaseSupersetView):
     @deprecated(new_target="/sqllab/history")
     def sqllab_history(self) -> FlaskResponse:
         return redirect(url_for("SqllabView.history"))
+
+    @expose("/video-wall/")
+    @expose("/video-wall/<int:dashboard_id>/")
+    def video_wall(self, dashboard_id: int | None = None) -> FlaskResponse:
+        """Unitel kiosk page rotating charts in a grid.
+
+        Charts come from VIDEO_WALL_CONFIG_PATH, else the given dashboard, else
+        ?charts=1,2,3. Dashboards and charts are looked up through their DAOs,
+        so users only ever get titles of content they can access.
+        """
+        if not get_current_user():
+            return redirect_to_login()
+
+        charts: list[dict[str, Any]] = []
+        rotation_interval = 30
+        dashboard_title = "Video Wall"
+
+        config_file = Path(app.config.get("VIDEO_WALL_CONFIG_PATH", ""))
+        if config_file.is_file():
+            try:
+                config_data = json.loads(config_file.read_text(encoding="utf-8"))
+                charts = config_data.get("charts", [])
+                rotation_interval = int(config_data.get("rotationInterval", 30))
+            except (OSError, ValueError, TypeError) as ex:
+                logger.warning("Failed to load video wall config: %s", ex)
+
+        def chart_entry(slc: Slice) -> dict[str, Any]:
+            return {
+                "id": slc.id,
+                "title": slc.slice_name or f"Chart {slc.id}",
+                "url": f"/explore/?slice_id={slc.id}&standalone=true",
+            }
+
+        if dashboard_id and not charts:
+            try:
+                dashboard = DashboardDAO.get_by_id_or_slug(str(dashboard_id))
+            except (DashboardAccessDeniedError, DashboardNotFoundError):
+                abort(404)
+            dashboard_title = dashboard.dashboard_title
+            charts = [chart_entry(slc) for slc in dashboard.slices]
+
+        if not charts and (chart_ids := request.args.get("charts", "")):
+            for raw_id in chart_ids.split(","):
+                if raw_id.strip().isdigit() and (
+                    slc := ChartDAO.find_by_id(int(raw_id.strip()))
+                ):
+                    charts.append(chart_entry(slc))
+
+        return self.render_template(
+            "superset/video_wall.html",
+            superset_url=request.host_url.rstrip("/"),
+            charts=charts,
+            rotation_interval=rotation_interval,
+            dashboard_title=dashboard_title,
+        )
