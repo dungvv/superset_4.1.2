@@ -10,10 +10,11 @@ USER root
 
 # LibreOffice for the Word -> PDF report export. Liberation Sans has Arial
 # metrics, so lines break like in Word. Lao/Noto fonts for screenshots.
-# libatomic1: needed by the Playwright node driver.
+# libatomic1: needed by the Playwright node driver. libreoffice-draw-nogui:
+# the PNG export filter of the single-page fit probe.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        libatomic1 libreoffice-writer-nogui fontconfig \
+        libatomic1 libreoffice-writer-nogui libreoffice-draw-nogui fontconfig \
         fonts-liberation fonts-dejavu-core fonts-noto-core \
         fonts-noto-color-emoji fonts-lao \
     && fc-cache -f \
