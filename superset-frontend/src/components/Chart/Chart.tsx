@@ -155,6 +155,12 @@ const Styles = styled.div<{ height: number; width?: number }>`
 
     height: ${p => p.height}px;
 
+    /* the time filter chart sizes itself to its controls */
+    &.slice-container--auto-height {
+      height: auto;
+      min-height: 0;
+    }
+
     .pivot_table tbody tr {
       font-feature-settings: 'tnum' 1;
     }
@@ -328,7 +334,14 @@ class Chart extends PureComponent<ChartProps, {}> {
 
   renderChartContainer() {
     return (
-      <div className="slice_container" data-test="slice-container">
+      <div
+        className={`slice_container${
+          this.props.vizType === 'time_filter_chart'
+            ? ' slice-container--auto-height'
+            : ''
+        }`}
+        data-test="slice-container"
+      >
         {this.shouldRenderChart() ? (
           <ChartRenderer
             {...this.props}
