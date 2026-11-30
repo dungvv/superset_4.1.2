@@ -154,3 +154,13 @@ def test_column_data_types_with_large_numeric_values():
         "1100108628127863",
         "18014398509481984",
     ]
+
+
+def test_df_to_excel_metadata_is_not_a_formula() -> None:
+    from openpyxl import load_workbook
+
+    df = pd.DataFrame({"a": [1]})
+    extra = {"filters": [{"col": "=cmd", "op": "==", "val": ["=1+1"]}]}
+    contents = df_to_excel(df, "=evil", "desc", extra)
+    sheet = load_workbook(BytesIO(contents)).worksheets[0]
+    assert all(cell.data_type != "f" for row in sheet.iter_rows() for cell in row)

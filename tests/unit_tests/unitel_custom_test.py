@@ -383,3 +383,15 @@ def test_upload_file_rejects_oversized_unzipped_xlsx(monkeypatch) -> None:
         validator.read_rows("f.xlsx", content)
     with pytest.raises(validator.UploadFileError):
         validator.read_rows("f.xlsx", b"not a zip")
+
+
+def test_accessible_chart_name_uses_dao_filter(mocker) -> None:
+    from superset.common.query_context_processor import accessible_chart_name
+
+    find = mocker.patch("superset.daos.chart.ChartDAO.find_by_id", return_value=None)
+    assert accessible_chart_name("12") is None
+    find.assert_called_once_with(12)
+    assert accessible_chart_name("1 or 1=1") is None
+    assert accessible_chart_name(None) is None
+    find.return_value = mocker.Mock(slice_name="Tỷ lệ")
+    assert accessible_chart_name(12) == "Tỷ lệ"

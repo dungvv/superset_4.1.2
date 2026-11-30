@@ -24,7 +24,6 @@ import pandas as pd
 from flask import current_app
 from flask_babel import gettext as _
 
-from superset import db
 from superset.common.chart_data import ChartDataResultFormat
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_actions import get_query_results
@@ -40,7 +39,6 @@ from superset.exceptions import (
 from superset.explorables.base import Explorable
 from superset.extensions import cache_manager, security_manager
 from superset.models.helpers import QueryResult
-from superset.models.slice import Slice
 from superset.superset_typing import AdhocColumn, AdhocMetric
 from superset.utils import csv, excel
 from superset.utils.cache import generate_cache_key, set_and_log_cache
@@ -63,6 +61,20 @@ if TYPE_CHECKING:
     from superset.common.query_object import QueryObject
 
 logger = logging.getLogger(__name__)
+
+
+def accessible_chart_name(slice_id: Any) -> str | None:
+    """Name of a saved chart the current user may see, else None.
+
+    slice_id comes from client form_data, so it goes through the chart DAO
+    base filter: an arbitrary id must not reveal another chart's name.
+    """
+    from superset.daos.chart import ChartDAO  # pylint: disable=import-outside-toplevel
+
+    if not slice_id or not str(slice_id).isdigit():
+        return None
+    chart = ChartDAO.find_by_id(int(slice_id))
+    return chart.slice_name if chart and chart.slice_name else None
 
 
 class QueryContextProcessor:
@@ -260,10 +272,7 @@ class QueryContextProcessor:
         column_config = form_data.get("column_config", None)
 
         if self._query_context.result_format in ChartDataResultFormat.table_like():
-            if slice_id:
-                slice_obj = db.session.query(Slice).filter_by(id=slice_id).first()
-                if slice_obj and slice_obj.slice_name:
-                    file_name = slice_obj.slice_name
+            file_name = accessible_chart_name(slice_id) or file_name
             columns = list(df.columns)
             verbose_map = self._qc_datasource.data.get("verbose_map", {})
             if verbose_map:

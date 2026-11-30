@@ -27,7 +27,7 @@ from flask_babel import gettext as _
 from marshmallow import ValidationError
 from werkzeug.utils import secure_filename
 
-from superset import db, is_feature_enabled, security_manager
+from superset import is_feature_enabled, security_manager
 from superset.async_events.async_query_manager import AsyncQueryTokenException
 from superset.charts.api import ChartRestApi
 from superset.charts.client_processing import apply_client_processing
@@ -45,12 +45,12 @@ from superset.commands.chart.exceptions import (
     ChartDataQueryFailedError,
 )
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+from superset.common.query_context_processor import accessible_chart_name
 from superset.connectors.sqla.models import BaseDatasource
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.daos.exceptions import DatasourceNotFound
 from superset.exceptions import QueryObjectValidationError
 from superset.extensions import event_logger
-from superset.models.slice import Slice
 from superset.models.sql_lab import Query
 from superset.utils import json
 from superset.utils.core import (
@@ -394,10 +394,7 @@ class ChartDataRestApi(ChartRestApi):
     @staticmethod
     def _chart_download_name(form_data: dict[str, Any] | None) -> str:
         """<chart name>-<YYYYmmdd_HHMMSS>, or "chart" when no saved chart."""
-        name = "chart"
-        if form_data and (slice_id := form_data.get("slice_id")):
-            if chart := db.session.query(Slice).filter_by(id=slice_id).first():
-                name = chart.slice_name or name
+        name = accessible_chart_name((form_data or {}).get("slice_id")) or "chart"
         return f"{name}-{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
     def _send_chart_response(  # noqa: C901

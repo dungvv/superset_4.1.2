@@ -267,7 +267,12 @@ def df_to_excel(  # noqa: C901
     startrow = row_index + 3 + col_filter + 2
 
     # pylint: disable=abstract-class-instantiated
-    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+    with pd.ExcelWriter(
+        output,
+        engine="xlsxwriter",
+        # title/filter cells come from chart name and filter values
+        engine_kwargs={"options": {"strings_to_formulas": False}},
+    ) as writer:
         # index=False: Bỏ Index khi Export
         # startrow: Lùi xuống n dòng
         df.to_excel(writer, index=False, startrow=startrow, **kwargs)
