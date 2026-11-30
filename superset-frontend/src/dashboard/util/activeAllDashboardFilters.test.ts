@@ -17,7 +17,10 @@
  * under the License.
  */
 import { DataMaskStateWithId } from '@superset-ui/core';
-import { getRelevantDataMask } from './activeAllDashboardFilters';
+import {
+  getAllActiveFilters,
+  getRelevantDataMask,
+} from './activeAllDashboardFilters';
 
 const mockDataMask: DataMaskStateWithId = {
   filter1: {
@@ -314,4 +317,20 @@ test('should return filterState unchanged (clientView stripping only applies to 
       label: 'Categories A and B',
     },
   });
+});
+
+test('dashboard-wide filter scope is recomputed from excluded, not stale chartsInScope', () => {
+  const active = getAllActiveFilters({
+    chartConfiguration: {},
+    nativeFilters: {
+      f1: {
+        id: 'f1',
+        chartsInScope: [1, 2, 3],
+        scope: { rootPath: ['ROOT_ID'], excluded: ['3' as unknown as number] },
+      } as any,
+    },
+    dataMask: { f1: { id: 'f1', extraFormData: {} } } as DataMaskStateWithId,
+    allSliceIds: [1, 2, 3, 4],
+  });
+  expect(active.f1.scope).toEqual([1, 2, 4]);
 });

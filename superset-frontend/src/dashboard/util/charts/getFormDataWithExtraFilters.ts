@@ -463,7 +463,9 @@ export default function getFormDataWithExtraFilters({
 
   let extraData: JsonObject = {};
   const filterIdsAppliedOnChart = Object.entries(activeFilters)
-    .filter(([, activeFilter]) => activeFilter.scope.includes(chart.id))
+    .filter(([, activeFilter]) =>
+      activeFilter.scope.some(id => Number(id) === Number(chart.id)),
+    )
     .map(([filterId]) => filterId);
 
   if (filterIdsAppliedOnChart.length) {

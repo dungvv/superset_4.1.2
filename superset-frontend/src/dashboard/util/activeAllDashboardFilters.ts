@@ -20,10 +20,12 @@ import {
   DataMaskStateWithId,
   DataMaskWithId,
   JsonObject,
+  NativeFilterScope,
   PartialFilters,
 } from '@superset-ui/core';
 import { omit } from 'lodash';
 import { ActiveFilters, ChartConfiguration } from '../types';
+import { DASHBOARD_ROOT_ID } from './constants';
 
 export const getRelevantDataMask = (
   dataMask: DataMaskStateWithId,
@@ -74,6 +76,23 @@ const extractLayerIndicesFromKeys = (selectedLayers: string[]): LayerInfo => {
   return { layerMap, chartIds };
 };
 
+/**
+ * Dashboard-wide filter: all charts minus excluded, recomputed every time so a
+ * stale chartsInScope cannot keep filtering a chart the user unchecked (and
+ * charts added after the filter was saved are included).
+ */
+const dashboardRootScope = (
+  scope: NativeFilterScope | undefined,
+  allSliceIds: number[] | undefined,
+): number[] | undefined => {
+  const rootPath = scope?.rootPath ?? [];
+  if (!allSliceIds || rootPath.length !== 1 || rootPath[0] !== DASHBOARD_ROOT_ID) {
+    return undefined;
+  }
+  const excluded = new Set((scope?.excluded ?? []).map(Number));
+  return allSliceIds.map(Number).filter(id => !excluded.has(id));
+};
+
 export const getAllActiveFilters = ({
   chartConfiguration,
   nativeFilters,
@@ -113,6 +132,7 @@ export const getAllActiveFilters = ({
   Object.values(dataMask).forEach(({ id: filterId, extraFormData = {} }) => {
     const nativeFilter = nativeFilters?.[filterId];
     let scope =
+      dashboardRootScope(nativeFilter?.scope as NativeFilterScope, allSliceIds) ??
       (nativeFilter && 'chartsInScope' in nativeFilter
         ? nativeFilter.chartsInScope
         : undefined) ??

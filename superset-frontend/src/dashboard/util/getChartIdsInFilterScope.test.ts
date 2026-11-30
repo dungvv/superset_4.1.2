@@ -366,3 +366,12 @@ test('filter with selectedLayers and excluded should exclude regular charts but 
 
   expect(chartsInScope.sort()).toEqual([1, 6]);
 });
+
+test('excluded ids stored as strings still exclude charts', () => {
+  const chartsInScope = getChartIdsInFilterScope(
+    { rootPath: ['ROOT_ID'], excluded: ['2', '5'] as unknown as number[] },
+    allChartIds,
+    createNestedTabsLayout(),
+  );
+  expect(chartsInScope.sort()).toEqual([1, 3, 4, 6]);
+});

@@ -29,6 +29,8 @@ export function getChartIdsInFilterScope(
   chartIds: number[],
   layoutItems: LayoutItem[],
 ): number[] {
+  // metadata sometimes stores excluded ids as strings: includes() missed them
+  const excluded = new Set((filterScope.excluded ?? []).map(Number));
   if (filterScope.selectedLayers && filterScope.selectedLayers.length > 0) {
     const targetChartIds: number[] = [];
 
@@ -51,13 +53,13 @@ export function getChartIdsInFilterScope(
 
     const regularChartIds = chartIds.filter(
       chartId =>
-        !filterScope.excluded.includes(chartId) &&
+        !excluded.has(Number(chartId)) &&
         !chartsWithLayerSelections.has(chartId) &&
         layoutItems
           .find(
             layoutItem =>
               layoutItem?.type === CHART_TYPE &&
-              layoutItem.meta?.chartId === chartId,
+              Number(layoutItem.meta?.chartId) === Number(chartId),
           )
           ?.parents?.some(elementId =>
             filterScope.rootPath.includes(elementId),
@@ -74,12 +76,12 @@ export function getChartIdsInFilterScope(
 
   const traditionalResult = chartIds.filter(
     chartId =>
-      !filterScope.excluded.includes(chartId) &&
+      !excluded.has(Number(chartId)) &&
       layoutItems
         .find(
           layoutItem =>
             layoutItem?.type === CHART_TYPE &&
-            layoutItem.meta?.chartId === chartId,
+            Number(layoutItem.meta?.chartId) === Number(chartId),
         )
         ?.parents?.some(elementId => filterScope.rootPath.includes(elementId)),
   );
