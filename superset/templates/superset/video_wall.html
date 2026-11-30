@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+{% import "superset/macros.html" as macros %}
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
@@ -277,7 +278,7 @@
   <div id="loading" class="loading">Đang tải cấu hình...</div>
   <div id="grid" class="grid-container" style="display: none;"></div>
 
-  <script>
+  <script nonce="{{ macros.get_nonce() }}">
     // tojson escapes <, >, & and quotes: chart titles cannot close this <script>
     const SUPERSET_URL = {{ superset_url | tojson }};
     const CHARTS = {{ charts | tojson }};
