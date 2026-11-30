@@ -1301,3 +1301,13 @@ describe('grouped options search', () => {
  - Requests the correct page and page size
  - Sets the page to zero when a new search is made
  */
+
+test('clears the search text after picking an option in multiple mode', async () => {
+  render(<Select {...defaultProps} mode="multiple" />);
+  await open();
+  await type('Ava');
+  await userEvent.click(await findSelectOption('Ava'));
+  await waitFor(() => expect(getSelect()).toHaveValue(''));
+  // the list is no longer filtered by 'Ava'
+  expect(await findSelectOption('Charlotte')).toBeInTheDocument();
+});

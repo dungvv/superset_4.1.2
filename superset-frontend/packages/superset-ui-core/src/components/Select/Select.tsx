@@ -93,7 +93,7 @@ const Select = forwardRef(
       allowNewOptions = false,
       allowSelectAll = true,
       ariaLabel,
-      autoClearSearchValue = false,
+      autoClearSearchValue = true,
       filterOption = true,
       header = null,
       headerPosition = 'top',
@@ -332,6 +332,16 @@ const Select = forwardRef(
           return previousState;
         });
         fireOnChange();
+      }
+      // rc-select clears its own search text on select but fires no onSearch,
+      // so the list kept showing only the previous matches
+      // (not via handleOnSearch: it would drop a just-created new option
+      // because selectValue is not updated yet)
+      if (!isSingleMode && autoClearSearchValue && inputValue) {
+        setInputValue('');
+        setIsSearching(false);
+        setVisibleOptions(fullSelectOptions);
+        onSearch?.('');
       }
       onSelect?.(selectedItem, option);
     };

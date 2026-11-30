@@ -113,7 +113,7 @@ const AsyncSelect = forwardRef(
       allowClear,
       allowNewOptions = false,
       ariaLabel,
-      autoClearSearchValue = false,
+      autoClearSearchValue = true,
       fetchOnlyOnSearch,
       filterOption = true,
       header = null,
@@ -255,6 +255,13 @@ const AsyncSelect = forwardRef(
           return previousState;
         });
         fireOnChange();
+      }
+      // rc-select clears its own search text on select but fires no onSearch,
+      // so the list kept showing only the previous matches
+      // (setInputValue refetches the unfiltered first page)
+      if (!isSingleMode && autoClearSearchValue && inputValue) {
+        setInputValue('');
+        onSearch?.('');
       }
       onSelect?.(selectedItem, option);
     };
