@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  useContext,
   useCallback,
   useEffect,
   useMemo,
@@ -41,6 +42,7 @@ import { NEW_TAB_ID } from '../../../util/constants';
 import { RENDER_TAB, RENDER_TAB_CONTENT } from '../Tab';
 import { TABS_TYPE, TAB_TYPE } from '../../../util/componentTypes';
 import TabsRenderer from '../TabsRenderer';
+import { EagerTabLoadingContext } from '../../../contexts/EagerTabLoadingContext';
 import type { LayoutItem, RootState } from 'src/dashboard/types';
 import type { DropResult } from 'src/dashboard/components/dnd/dragDroppableConfig';
 
@@ -450,6 +452,7 @@ const Tabs = (props: TabsProps): ReactElement => {
   }, [nativeFilters]);
 
   const tabsToHighlight = useTabHighlighting();
+  const eagerTabLoading = useContext(EagerTabLoadingContext);
 
   // Extract tab items creation logic into a memoized value (not a hook inside hook)
   const tabItems = useMemo(
@@ -480,6 +483,7 @@ const Tabs = (props: TabsProps): ReactElement => {
             />
           </>
         ),
+        forceRender: eagerTabLoading,
         closeIcon: (
           <CloseIconWithDropIndicator
             role="button"
@@ -508,6 +512,7 @@ const Tabs = (props: TabsProps): ReactElement => {
       })),
     [
       tabIds,
+      eagerTabLoading,
       showDropIndicators,
       tabsComponent.id,
       depth,

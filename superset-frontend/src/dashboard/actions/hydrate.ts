@@ -98,6 +98,8 @@ interface HydrateDashboardParams {
   dataMask: DataMaskStateWithId;
   activeTabs: string[] | null;
   chartStates: DashboardChartStates | null;
+  // Unitel: tabs restored after a reload, or a permalink's innermost tab
+  directPathToChild?: string[];
 }
 
 export const hydrateDashboard =
@@ -108,6 +110,7 @@ export const hydrateDashboard =
     dataMask,
     activeTabs,
     chartStates,
+    directPathToChild: restoredPath,
   }: HydrateDashboardParams) =>
   (dispatch: AppDispatch, getState: GetState): AnyAction => {
     const { user, common, dashboardState } = getState();
@@ -285,7 +288,8 @@ export const hydrateDashboard =
 
     // find direct link component and path from root
     const directLinkComponentId = focusedChartLayoutId || getLocationHash();
-    let directPathToChild = dashboardState.directPathToChild || [];
+    let directPathToChild =
+      restoredPath || dashboardState.directPathToChild || [];
     if (directLinkComponentId && layout[directLinkComponentId]) {
       directPathToChild = (
         (layout[directLinkComponentId] as LayoutItem).parents || []

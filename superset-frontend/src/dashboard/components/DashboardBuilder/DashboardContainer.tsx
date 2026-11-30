@@ -22,12 +22,14 @@ import {
   FC,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import { useDispatch, useSelector, shallowEqual } from 'react-redux';
+import { EagerTabLoadingContext } from 'src/dashboard/contexts/EagerTabLoadingContext';
 import { createSelector } from '@reduxjs/toolkit';
 import { isEqual } from 'lodash';
 import {
@@ -138,6 +140,7 @@ const useRenderedChartIds = () => {
 const TOP_OF_PAGE_RANGE = 220;
 
 const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
+  const eagerTabLoading = useContext(EagerTabLoadingContext);
   const dispatch = useDispatch();
 
   const dashboardLayout = useSelector<RootState, DashboardLayout>(
@@ -344,6 +347,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
       const tabItems = childIds.map((id, index) => ({
         key: index === 0 ? DASHBOARD_GRID_ID : index.toString(),
         label: null,
+        forceRender: eagerTabLoading,
         children: (
           <DashboardGrid
             gridComponent={dashboardLayout[id]}
@@ -368,7 +372,15 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
         />
       );
     },
-    [activeKey, childIds, dashboardLayout, handleFocus, renderTabBar, tabIndex],
+    [
+      activeKey,
+      childIds,
+      dashboardLayout,
+      eagerTabLoading,
+      handleFocus,
+      renderTabBar,
+      tabIndex,
+    ],
   );
 
   return (

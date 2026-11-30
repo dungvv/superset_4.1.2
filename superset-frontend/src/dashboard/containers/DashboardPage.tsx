@@ -16,7 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { createContext, lazy, FC, useEffect, useMemo, useRef } from 'react';
+import {
+  createContext,
+  lazy,
+  FC,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Global } from '@emotion/react';
 import { useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
@@ -25,6 +33,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { createSelector } from '@reduxjs/toolkit';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { Loading } from '@superset-ui/core/components';
+import { SupersetClient } from '@superset-ui/core';
 import {
   useDashboard,
   useDashboardCharts,
@@ -64,6 +73,11 @@ import SyncDashboardState, {
   getDashboardContextLocalStorage,
 } from '../components/SyncDashboardState';
 import { AutoRefreshProvider } from '../contexts/AutoRefreshContext';
+import { EagerTabLoadingContext } from '../contexts/EagerTabLoadingContext';
+import {
+  consumeTabsForReload,
+  saveTabsForReload,
+} from '../util/restoreTabsOnReload';
 
 export const DashboardPageIdContext = createContext('');
 
@@ -111,6 +125,28 @@ const selectActiveFilters = createSelector(
   }),
 );
 
+/** Unitel kiosk dashboards: full page reload interval. */
+const PERIODIC_PAGE_RELOAD_MS = 15 * 60 * 1000;
+const PERIODIC_PAGE_RELOAD_CHECK_MS = 60 * 1000;
+
+type DashboardRuntimeConfig = {
+  dashboard_ids?: number[];
+  eager_tab_dashboard_ids?: number[];
+};
+
+/** DASHBOARDS_WITH_PERIODIC_RELOAD / DASHBOARDS_WITH_EAGER_TAB_LOADING */
+const fetchDashboardRuntimeConfig =
+  async (): Promise<DashboardRuntimeConfig> => {
+    try {
+      const { json } = await SupersetClient.get({
+        endpoint: '/api/v1/dashboard/periodic_reload_config/',
+      });
+      return (json as { result?: DashboardRuntimeConfig })?.result ?? {};
+    } catch {
+      return {};
+    }
+  };
+
 export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const theme = useTheme();
   const dispatch = useDispatch();
@@ -134,10 +170,77 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     status,
   } = useDashboardDatasets(idOrSlug);
   const isDashboardHydrated = useRef(false);
+  const editMode = useSelector<RootState, boolean>(
+    ({ dashboardState }) => dashboardState.editMode,
+  );
+  const activeTabsState = useSelector<RootState, string[]>(
+    ({ dashboardState }) => dashboardState.activeTabs,
+  );
+  const directPathToChildState = useSelector<RootState, string[]>(
+    ({ dashboardState }) => dashboardState.directPathToChild,
+  );
+  const [runtimeConfig, setRuntimeConfig] = useState<{
+    dashboardId: number;
+    config: DashboardRuntimeConfig;
+  }>({ dashboardId: 0, config: {} });
 
   const error = dashboardApiError || chartsApiError;
   const readyToRender = Boolean(dashboard && charts);
   const { dashboard_title, id = 0 } = dashboard || {};
+
+  useEffect(() => {
+    let active = true;
+    if (id) {
+      fetchDashboardRuntimeConfig().then(config => {
+        if (active) setRuntimeConfig({ dashboardId: id, config });
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [id]);
+  const currentRuntimeConfig =
+    runtimeConfig.dashboardId === id ? runtimeConfig.config : {};
+  const eagerTabLoading =
+    !editMode &&
+    Boolean(currentRuntimeConfig.eager_tab_dashboard_ids?.includes(id));
+
+  // Remember the open tabs so a reload (manual or periodic) comes back to them
+  const tabsRef = useRef({
+    activeTabs: activeTabsState,
+    directPathToChild: directPathToChildState,
+  });
+  tabsRef.current = {
+    activeTabs: activeTabsState,
+    directPathToChild: directPathToChildState,
+  };
+  useEffect(() => {
+    if (!id) return undefined;
+    const handleBeforeUnload = () => saveTabsForReload(id, tabsRef.current);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [id]);
+
+  useEffect(() => {
+    if (!id || editMode || !currentRuntimeConfig.dashboard_ids?.includes(id)) {
+      return undefined;
+    }
+    const loadedAt = Date.now();
+    const checkAndReload = () => {
+      if (Date.now() - loadedAt >= PERIODIC_PAGE_RELOAD_MS) {
+        window.location.reload();
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') checkAndReload();
+    };
+    const timer = setInterval(checkAndReload, PERIODIC_PAGE_RELOAD_CHECK_MS);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [id, editMode, currentRuntimeConfig]);
 
   // Get CSS from dashboardInfo (unified properties location)
   const css =
@@ -196,6 +299,26 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       }
 
       if (readyToRender) {
+        const layout = dashboard?.position_data || {};
+        const savedTabs = consumeTabsForReload(id, layout);
+        const hasExplicitSelection = Boolean(
+          permalinkKey ||
+          getUrlParam(URL_PARAMS.dashboardFocusedChart) ||
+          window.location.hash,
+        );
+        if (!hasExplicitSelection && savedTabs) {
+          ({ activeTabs } = savedTabs);
+        }
+        // A permalink stores activeTabs only, but the shown tab follows
+        // directPathToChild: open its innermost tab (report screenshots).
+        let permalinkPath: string[] | undefined;
+        if (permalinkKey && activeTabs?.length) {
+          const leafTab = activeTabs[activeTabs.length - 1];
+          const tabComponent = layout[leafTab];
+          if (tabComponent) {
+            permalinkPath = [...(tabComponent.parents || []), leafTab];
+          }
+        }
         if (!isDashboardHydrated.current) {
           isDashboardHydrated.current = true;
         }
@@ -207,6 +330,9 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             activeTabs: activeTabs ?? null,
             dataMask,
             chartStates: chartStates ?? null,
+            directPathToChild: hasExplicitSelection
+              ? permalinkPath
+              : savedTabs?.directPathToChild,
           } as unknown as Parameters<typeof hydrateDashboard>[0]),
         );
 
@@ -298,12 +424,14 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
               theme={reduxTheme !== undefined ? reduxTheme : dashboard?.theme}
             >
               <AutoRefreshProvider>
-                <DashboardContainer
-                  activeFilters={activeFilters as ActiveFilters}
-                  ownDataCharts={relevantDataMask}
-                >
-                  {DashboardBuilderComponent}
-                </DashboardContainer>
+                <EagerTabLoadingContext.Provider value={eagerTabLoading}>
+                  <DashboardContainer
+                    activeFilters={activeFilters as ActiveFilters}
+                    ownDataCharts={relevantDataMask}
+                  >
+                    {DashboardBuilderComponent}
+                  </DashboardContainer>
+                </EagerTabLoadingContext.Provider>
               </AutoRefreshProvider>
             </CrudThemeProvider>
           </DashboardPageIdContext.Provider>
