@@ -114,7 +114,7 @@ class DashboardAccessFilter(BaseFilter):  # pylint: disable=too-few-public-metho
     """
 
     def apply(self, query: Query, value: Any) -> Query:
-        if security_manager.is_admin():
+        if security_manager.is_admin() or security_manager.can_view_all_dashboards():
             return query
 
         is_rbac_disabled_filter = []

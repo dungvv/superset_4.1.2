@@ -573,8 +573,13 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         Return True if the user can access all the datasources, False otherwise.
 
+        Alpha is a content editor with access to every dataset (without
+        granting the system Admin menus).
+
         :returns: Whether the user can access all the datasources
         """
+        if self.is_alpha():
+            return True
 
         return self.can_access_all_databases() or self.can_access(
             "all_datasource_access", "all_datasource_access"
@@ -586,6 +591,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         :returns: Whether the user can access all the databases
         """
+        if self.is_alpha():
+            return True
         return self.can_access("all_database_access", "all_database_access")
 
     def can_access_database(self, database: "Database") -> bool:
@@ -2609,6 +2616,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                             is_feature_enabled("EMBEDDED_SUPERSET")
                             and self.is_guest_user()
                         )
+                        # Alpha/Gamma open every dashboard, so they need the data
+                        # behind its charts and native filters too
+                        or self.can_view_all_dashboards()
                     )
                     and (
                         (
@@ -2692,6 +2702,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 )
 
             if self.is_admin() or self.is_owner(dashboard):
+                return
+
+            if self.can_view_all_dashboards():
                 return
 
             # TODO: Once a better sharing flow is in place, we should move the
@@ -3126,28 +3139,51 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         Raise an exception if the user does not own the resource.
 
-        Note admins are deemed owners of all resources.
+        Admins and Alpha may alter any content resource. Owners of a dashboard
+        may alter the charts and datasets used on it.
 
         :param resource: The dashboard, dataset, chart, etc. resource
         :raises SupersetSecurityException: If the current user is not an owner
         """
+        # pylint: disable=import-outside-toplevel
+        from superset.connectors.sqla.models import SqlaTable
+        from superset.models.slice import Slice
 
-        if self.is_admin():
+        if self.is_admin() or self.is_alpha():
             return
         orig_resource = self.session.query(resource.__class__).get(resource.id)
         owners = orig_resource.owners if hasattr(orig_resource, "owners") else []
 
-        if g.user.is_anonymous or g.user not in owners:
-            raise SupersetSecurityException(
-                SupersetError(
-                    error_type=SupersetErrorType.MISSING_OWNERSHIP_ERROR,
-                    message=_(
-                        "You don't have the rights to alter %(resource)s",
-                        resource=resource,
-                    ),
-                    level=ErrorLevel.ERROR,
-                )
+        if not g.user.is_anonymous and g.user in owners:
+            return
+        if isinstance(orig_resource, Slice) and self._owns_dashboard_of_chart(
+            orig_resource
+        ):
+            return
+        if isinstance(orig_resource, SqlaTable) and any(
+            self._owns_dashboard_of_chart(slc)
+            for slc in getattr(orig_resource, "slices", None) or []
+        ):
+            return
+
+        raise SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.MISSING_OWNERSHIP_ERROR,
+                message=_(
+                    "You don't have the rights to alter %(resource)s",
+                    resource=resource,
+                ),
+                level=ErrorLevel.ERROR,
             )
+        )
+
+    def _owns_dashboard_of_chart(self, chart: Any) -> bool:
+        if getattr(g, "user", None) is None or g.user.is_anonymous:
+            return False
+        return any(
+            g.user in (dashboard.owners or [])
+            for dashboard in getattr(chart, "dashboards", None) or []
+        )
 
     def is_owner(self, resource: Model) -> bool:
         """
@@ -3174,6 +3210,32 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         return get_conf()["AUTH_ROLE_ADMIN"] in [
             role.name for role in self.get_user_roles()
         ]
+
+    # Unitel role model (also mapped by superset_custom_auth.py): Alpha edits all
+    # content, Gamma views every dashboard read-only. grp_* are partner groups.
+    CONTENT_EDITOR_ROLE_NAMES = frozenset({"alpha", "grp_alpha"})
+    DASHBOARD_VIEWER_ROLE_NAMES = frozenset({"gamma", "grp_gamma"})
+
+    def _user_role_names(self) -> set[str]:
+        # no request user (background tasks) or an embedded guest: never Alpha/Gamma
+        if getattr(g, "user", None) is None or self.is_guest_user():
+            return set()
+        return {
+            (role.name or "").strip().lower()
+            for role in self.get_user_roles()
+            if role is not None
+        }
+
+    def is_alpha(self) -> bool:
+        """Content editor: full edit of dashboards/charts/datasets, not Admin."""
+        return bool(self._user_role_names() & self.CONTENT_EDITOR_ROLE_NAMES)
+
+    def can_view_all_dashboards(self) -> bool:
+        """Admin, Alpha and Gamma list and open every dashboard."""
+        return self.is_admin() or bool(
+            self._user_role_names()
+            & (self.CONTENT_EDITOR_ROLE_NAMES | self.DASHBOARD_VIEWER_ROLE_NAMES)
+        )
 
     # temporal change to remove the roles view from the security menu,
     # after migrating all views to frontend, we will set FAB_ADD_SECURITY_VIEWS = False

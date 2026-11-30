@@ -461,7 +461,8 @@ def test_raise_for_access_chart_for_datasource_permission(
         last_name="Doe",
         email="adoe@example.org",
         username="admin",
-        roles=[Role(name="Alpha")],
+        # Unitel: Alpha accesses every datasource, so use a plain role here
+        roles=[Role(name="Editor")],
     )
 
     dataset = SqlaTable(
