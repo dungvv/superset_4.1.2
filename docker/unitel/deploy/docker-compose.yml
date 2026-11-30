@@ -1,0 +1,132 @@
+# Superset 6.1.0 (Unitel) on /opt/superset_6.1.0, next to the old 4.1.2 stack.
+# App on 8080, flower on 8082; Postgres and Redis are private to this stack.
+# Compose v2.6+ syntax (no include:). Copy this file and .env.example to the
+# server, fill .env (chmod 600), add superset_config.py and assets/.
+name: superset6
+
+x-superset: &superset
+  image: unitel/superset:6.1.0-u1
+  env_file: .env
+  environment: &env
+    SUPERSET_CONFIG_PATH: /app/superset_config.py
+    PYTHONPATH: /app/pythonpath:/app
+    TZ: Asia/Ho_Chi_Minh
+  volumes:
+    - ./superset_config.py:/app/superset_config.py:ro
+    - ./assets/Inter-Regular.ttf:/app/pdf_assets/Inter-Regular.ttf:ro
+    - ./assets/Inter-SemiBold.ttf:/app/pdf_assets/Inter-SemiBold.ttf:ro
+    - ./assets/video_wall_config.json:/app/video_wall_config.json:ro
+    - superset_home:/app/superset_home
+    # Report templates and superset_custom_auth.py are baked into the image.
+    # To change a template without rebuilding, mount it over the image copy:
+    # - ./assets/TMPL_RP_DAY.docx:/app/templates/TMPL_RP_DAY.docx:ro
+  networks: [superset6-net]
+  restart: unless-stopped
+  depends_on: &deps
+    db: {condition: service_healthy}
+    redis: {condition: service_healthy}
+
+x-worker-health: &worker-health
+  test: ["CMD-SHELL", "celery -A superset.tasks.celery_app:app inspect ping -d celery@$$HOSTNAME"]
+  interval: 30s
+  timeout: 10s
+  retries: 3
+
+services:
+  db:
+    image: postgres:15
+    container_name: superset6_db
+    env_file: .env
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./backup:/backup
+    networks: [superset6-net]
+    restart: unless-stopped
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # not published; uncomment to reach it from the host only
+    # ports: ["127.0.0.1:5433:5432"]
+
+  redis:
+    image: redis:7.4.1
+    container_name: superset6_redis
+    command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
+    volumes:
+      - ./data/redis:/data
+    networks: [superset6-net]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  superset-init:
+    <<: *superset
+    container_name: superset6_init
+    # not docker-init.sh: it creates an admin/admin user, risky on real data
+    command: ["sh", "-c", "superset db upgrade && superset init"]
+    restart: "no"
+
+  superset:
+    <<: *superset
+    container_name: superset6_app
+    command: ["/app/docker/docker-bootstrap.sh", "app-gunicorn"]
+    environment:
+      <<: *env
+      SERVER_WORKER_AMOUNT: 4
+      SERVER_THREADS_AMOUNT: 10
+      GUNICORN_TIMEOUT: 600
+      GUNICORN_KEEPALIVE: 2
+    ports: ["8080:8088"]
+    depends_on:
+      <<: *deps
+      superset-init: {condition: service_completed_successfully}
+
+  superset-worker-reports:
+    <<: *superset
+    command: ["celery", "--app=superset.tasks.celery_app:app", "worker", "--pool=prefork",
+              "-O", "fair", "-c", "4", "--queues=reports,default", "--loglevel=INFO"]
+    deploy: {replicas: 2}
+    shm_size: 2gb
+    mem_limit: 3g
+    memswap_limit: 3g
+    healthcheck: *worker-health
+
+  superset-worker-sqllab:
+    <<: *superset
+    command: ["celery", "--app=superset.tasks.celery_app:app", "worker", "--pool=prefork",
+              "-O", "fair", "-c", "4", "--queues=sql_lab"]
+    healthcheck: *worker-health
+
+  superset-worker-cache:
+    <<: *superset
+    command: ["celery", "--app=superset.tasks.celery_app:app", "worker", "--pool=prefork",
+              "-O", "fair", "-c", "2", "--queues=thumbnails,cache"]
+    shm_size: 2gb
+    healthcheck: *worker-health
+
+  superset-worker-beat:
+    <<: *superset
+    container_name: superset6_beat
+    command: ["/app/docker/docker-bootstrap.sh", "beat"]
+
+  superset-worker-flower:
+    <<: *superset
+    container_name: superset6_flower
+    # Flower can control Celery tasks: always behind a password
+    command: ["sh", "-c", "celery --app=superset.tasks.celery_app:app flower --basic-auth=$${FLOWER_USER}:$${FLOWER_PASSWORD}"]
+    ports: ["8082:5555"]
+
+volumes:
+  superset_home:
+
+networks:
+  superset6-net:
+    name: superset6_net
