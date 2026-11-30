@@ -1,0 +1,39 @@
+# Unitel image: official apache/superset:6.1.0 + the unitel-6.1.0 branch code.
+#
+# Build the frontend first (JS does not depend on the CPU, build it natively):
+#   cd superset-frontend && npm ci && npm run build
+# then:
+#   kiri build --platform linux/amd64 -f Dockerfile.unitel -t unitel/superset:6.1.0-u1 --load .
+# Dockerfile.unitel.dockerignore keeps superset/static/assets in the context.
+FROM apache/superset:6.1.0
+USER root
+
+# LibreOffice for the Word -> PDF report export. Liberation Sans has Arial
+# metrics, so lines break like in Word. Lao/Noto fonts for screenshots.
+# libatomic1: needed by the Playwright node driver.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libatomic1 libreoffice-writer-nogui fontconfig \
+        fonts-liberation fonts-dejavu-core fonts-noto-core \
+        fonts-noto-color-emoji fonts-lao \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
+
+# Branch dependencies (python-docx) + prod DB drivers + Playwright/Chromium
+# for report screenshots (PLAYWRIGHT_REPORTS_AND_THUMBNAILS)
+RUN uv pip install --no-cache \
+        python-docx==1.2.0 psycopg2-binary==2.9.10 playwright==1.62.0 \
+        cx-Oracle==8.3.0 oracledb pymssql==2.3.1 mysql-connector-python==8.2.0 \
+    && playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
+
+# Replace the backend and the frontend build of the image with the branch.
+# The whole superset/ folder, not single files, so nothing is left behind.
+RUN rm -rf /app/superset/static/assets
+COPY --chown=superset:superset superset/ /app/superset/
+COPY --chown=superset:superset superset_custom_auth.py /app/superset_custom_auth.py
+COPY --chown=superset:superset docker/unitel/templates/ /app/templates/
+COPY --chown=superset:superset docker/unitel/images/ /app/superset/static/assets/images/
+RUN python -m compileall -q /app/superset /app/superset_custom_auth.py
+
+USER superset
