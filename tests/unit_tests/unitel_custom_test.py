@@ -354,3 +354,32 @@ def test_dashboard_screenshot_urls_routing(
         assert urls == ["upstream"]
     else:
         assert urls == ["tab:['T1']", "tab:['T2']"]
+
+
+def test_upload_file_csv_cells_are_formula_safe() -> None:
+    from superset.upload_file.export import _csv_safe
+
+    assert _csv_safe("=HYPERLINK(1)") == "'=HYPERLINK(1)"
+    assert _csv_safe("@SUM(A1)") == "'@SUM(A1)"
+    assert _csv_safe("-1234.5") == "-1234.5"
+    assert _csv_safe("+84901234567") == "+84901234567"
+    assert _csv_safe("plain") == "plain"
+
+
+def test_upload_file_rejects_oversized_unzipped_xlsx(monkeypatch) -> None:
+    import io as _io
+
+    import pandas as pd
+
+    from superset.upload_file import validator
+
+    buffer = _io.BytesIO()
+    pd.DataFrame({"a": ["x" * 100] * 50}).to_excel(buffer, index=False)
+    content = buffer.getvalue()
+    assert validator.read_rows("f.xlsx", content)[0] == ["a"]
+
+    monkeypatch.setattr(validator, "MAX_XLSX_UNZIPPED_SIZE", 1000)
+    with pytest.raises(validator.UploadFileError):
+        validator.read_rows("f.xlsx", content)
+    with pytest.raises(validator.UploadFileError):
+        validator.read_rows("f.xlsx", b"not a zip")

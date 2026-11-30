@@ -29,6 +29,7 @@ from superset.upload_file.handlers.base import (
     NOT_FOUND_MESSAGE,
     ProcessResult,
 )
+from superset.utils.csv import escape_value
 
 # The CSV follows the sample given by the partners: tab separated, UTF-8
 # without BOM, "\n" line endings.
@@ -66,6 +67,13 @@ def _to_number(value: str) -> Optional[float]:
     return number if math.isfinite(number) else None
 
 
+def _csv_safe(value: Any) -> Any:
+    """Quote text that a spreadsheet would run as a formula; keep numbers as is."""
+    if isinstance(value, str) and _to_number(value) is None:
+        return escape_value(value)
+    return value
+
+
 def build_csv(result: ProcessResult, excel_hint: bool = False) -> bytes:
     """Tab separated CSV.
 
@@ -80,8 +88,8 @@ def build_csv(result: ProcessResult, excel_hint: bool = False) -> bytes:
     writer = csv.writer(
         buffer, delimiter=CSV_DELIMITER, lineterminator=CSV_LINE_TERMINATOR
     )
-    writer.writerow(result.columns)
-    writer.writerows(result.rows)
+    writer.writerow([_csv_safe(c) for c in result.columns])
+    writer.writerows([_csv_safe(c) for c in row] for row in result.rows)
     return buffer.getvalue().encode("utf-8")
 
 

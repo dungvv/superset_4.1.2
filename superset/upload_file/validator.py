@@ -23,6 +23,7 @@ to one business type live in ``superset/upload_file/handlers/``.
 import csv
 import io
 import re
+import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Collection, Optional
@@ -33,6 +34,10 @@ PREVIEW_ROWS = 50
 MAX_ROWS = 100_000
 # Stop reading a sheet after this many consecutive blank rows
 MAX_BLANK_STREAK = 1000
+# xlsx is a zip: cap what it unpacks to, and the columns read per row, so a
+# small file cannot expand into millions of cells
+MAX_XLSX_UNZIPPED_SIZE = 100 * 1024 * 1024  # 100 MB
+MAX_COLS = 200
 
 
 class UploadFileError(Exception):
@@ -140,6 +145,13 @@ def _read_xlsx(content: bytes) -> list[list[str]]:
     from openpyxl import load_workbook  # pylint: disable=import-outside-toplevel
 
     try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            unzipped = sum(info.file_size for info in archive.infolist())
+    except zipfile.BadZipFile as ex:
+        raise UploadFileError("Unable to read Excel file") from ex
+    if unzipped > MAX_XLSX_UNZIPPED_SIZE:
+        raise UploadFileError("Excel file content is too large")
+    try:
         workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
     except Exception as ex:  # pylint: disable=broad-except
         raise UploadFileError("Unable to read Excel file") from ex
@@ -150,7 +162,7 @@ def _read_xlsx(content: bytes) -> list[list[str]]:
         sheet.reset_dimensions()
         rows: list[list[str]] = []
         blank_streak = 0
-        for raw in sheet.iter_rows():
+        for raw in sheet.iter_rows(max_col=MAX_COLS):
             row = _trim([_xlsx_cell_to_str(cell) for cell in raw])
             if row:
                 rows.append(row)
