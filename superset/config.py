@@ -2034,6 +2034,14 @@ ALERT_REPORTS_PDF_PAGE_POSITION = "center"  # left | center | right
 # page), next to the PDF attachment. Makes the email heavier.
 ALERT_REPORTS_PDF_INLINE_IMAGES = False
 
+# Unitel "Send now": any number of reports can be selected. They are queued in
+# waves of BATCH_SIZE reports, STAGGER_SECONDS apart (keep BATCH_SIZE <= the
+# concurrency of the reports worker). MAX_BATCH > 0 caps one request, 0 = no cap.
+# A dashboard screenshot takes 1-5 minutes, so waves must be far enough apart.
+ALERT_REPORTS_SEND_NOW_MAX_BATCH = 0
+ALERT_REPORTS_SEND_NOW_BATCH_SIZE = 2
+ALERT_REPORTS_SEND_NOW_STAGGER_SECONDS = 90
+
 # The text for call-to-action link in Alerts & Reports emails
 EMAIL_REPORTS_CTA = "Explore in Superset"
 
