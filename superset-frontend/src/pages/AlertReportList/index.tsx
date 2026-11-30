@@ -62,6 +62,9 @@ import { OWNER_OPTION_FILTER_PROPS } from 'src/features/owners/OwnerSelectLabel'
 import { isUserAdmin } from 'src/dashboard/util/permissionUtils';
 import Owner from 'src/types/Owner';
 import AlertReportModal from 'src/features/alerts/AlertReportModal';
+import SendNowModal, {
+  SendNowPayload,
+} from 'src/features/alerts/components/SendNowModal';
 import { AlertObject, AlertState } from 'src/features/alerts/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
@@ -83,6 +86,7 @@ interface AlertListProps {
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
   isReportEnabled: boolean;
+  isSmsEnabled?: boolean;
   user: {
     userId: string | number;
     firstName: string;
@@ -117,21 +121,29 @@ const HeaderExtension = extensionsRegistry.get('alertsreports.header.icon');
 function AlertList({
   addDangerToast,
   isReportEnabled = false,
+  isSmsEnabled = false,
   user,
   addSuccessToast,
 }: AlertListProps) {
-  const title = isReportEnabled ? t('Report') : t('Alert');
-  const titlePlural = isReportEnabled ? t('reports') : t('alerts');
-  const pathName = isReportEnabled ? 'Reports' : 'Alerts';
+  let title = isReportEnabled ? t('Report') : t('Alert');
+  let titlePlural = isReportEnabled ? t('reports') : t('alerts');
+  let pathName = isReportEnabled ? 'Reports' : 'Alerts';
+  let scheduleType = isReportEnabled ? 'Report' : 'Alert';
+  if (isSmsEnabled) {
+    title = t('SMS Alert');
+    titlePlural = t('SMS alerts');
+    pathName = 'SMS Alerts';
+    scheduleType = 'SMS Alert';
+  }
   const initialFilters = useMemo(
     () => [
       {
         id: 'type',
         operator: FilterOperator.Equals,
-        value: isReportEnabled ? 'Report' : 'Alert',
+        value: scheduleType,
       },
     ],
-    [isReportEnabled],
+    [scheduleType],
   );
   const {
     state: {
@@ -167,6 +179,9 @@ function AlertList({
   );
   const [currentAlertDeleting, setCurrentAlertDeleting] =
     useState<AlertObject | null>(null);
+  const [sendNowModalOpen, setSendNowModalOpen] = useState(false);
+  const [reportsToSend, setReportsToSend] = useState<AlertObject[]>([]);
+  const [selectionResetKey, setSelectionResetKey] = useState(0);
 
   // Actions
   function handleAlertEdit(alert: AlertObject | null) {
@@ -184,7 +199,7 @@ function AlertList({
     if (bulkSelectEnabled && canDelete) {
       toggleBulkSelect();
     }
-  }, [isReportEnabled]);
+  }, [isReportEnabled, isSmsEnabled]);
 
   const handleAlertDelete = ({ id, name }: AlertObject) => {
     SupersetClient.delete({
@@ -206,6 +221,7 @@ function AlertList({
       const { message } = await deleteAlerts(
         alertsToDelete.map(({ id }) => id),
       );
+      setSelectionResetKey(key => key + 1);
       refreshData();
       addSuccessToast(message);
     } catch (e) {
@@ -213,6 +229,77 @@ function AlertList({
         addDangerToast(
           t(
             'There was an issue deleting the selected %s: %s',
+            titlePlural,
+            errMsg,
+          ),
+        ),
+      )(e);
+    }
+  };
+
+  const handleBulkSendNow = (alertsToSend: AlertObject[]) => {
+    setReportsToSend(alertsToSend);
+    setSendNowModalOpen(true);
+  };
+
+  const handleSendNowSubmit = async (payload: SendNowPayload) => {
+    try {
+      const { json } = await SupersetClient.post({
+        endpoint: '/api/v1/report/execute/',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const result = json?.result || {};
+      const queuedItems = result.queued || [];
+      const skippedItems = result.skipped || [];
+      const errorItems = result.errors || [];
+      const queued = queuedItems.length || 0;
+      const skipped = skippedItems.length || 0;
+      const errors = errorItems.length || 0;
+      // Keep modal open when nothing was queued (e.g. invalid filter_date)
+      if (queued) {
+        setSendNowModalOpen(false);
+        setReportsToSend([]);
+      }
+      if (queued) {
+        addSuccessToast(
+          result.batch_size && queued > result.batch_size
+            ? t(
+                'Queued %s %s to send now, %s at a time every %s seconds',
+                queued,
+                titlePlural,
+                result.batch_size,
+                result.stagger_seconds,
+              )
+            : t('Queued %s %s to send now', queued, titlePlural),
+        );
+      }
+      if (skipped) {
+        const reasons = skippedItems
+          .map(
+            (item: { id?: number; reason?: string }) =>
+              `#${item.id}: ${item.reason || t('Skipped')}`,
+          )
+          .join('; ');
+        addDangerToast(t('Skipped %s %s: %s', skipped, titlePlural, reasons));
+      }
+      if (errors) {
+        const reasons = errorItems
+          .map(
+            (item: { id?: number; reason?: string }) =>
+              `#${item.id}: ${item.reason || t('Failed')}`,
+          )
+          .join('; ');
+        addDangerToast(
+          t('Failed to queue %s %s: %s', errors, titlePlural, reasons),
+        );
+      }
+      refreshData();
+    } catch (e) {
+      createErrorHandler(errMsg =>
+        addDangerToast(
+          t(
+            'There was an issue sending the selected %s: %s',
             titlePlural,
             errMsg,
           ),
@@ -261,6 +348,7 @@ function AlertList({
           <AlertStatusIcon
             state={lastState}
             isReportEnabled={isReportEnabled}
+            isSms={isSmsEnabled}
           />
         ),
         accessor: 'last_state',
@@ -375,8 +463,11 @@ function AlertList({
           const history = useHistory();
           const handleEdit = () => handleAlertEdit(original);
           const handleDelete = () => setCurrentAlertDeleting(original);
+          const handleSendNow = () => handleBulkSendNow([original]);
           const handleGotoExecutionLog = () =>
-            history.push(`/${original.type.toLowerCase()}/${original.id}/log`);
+            history.push(
+              `/${original.type.toLowerCase().replace(/\s/g, '')}/${original.id}/log`,
+            );
 
           const allowEdit =
             original.owners.map((o: Owner) => o.id).includes(user.userId) ||
@@ -399,6 +490,15 @@ function AlertList({
                   placement: 'bottom',
                   icon: allowEdit ? 'EditOutlined' : 'Binoculars',
                   onClick: handleEdit,
+                }
+              : null,
+            allowEdit && canEdit
+              ? {
+                  label: 'send-now-action',
+                  tooltip: t('Send now'),
+                  placement: 'bottom',
+                  icon: 'MailOutlined',
+                  onClick: handleSendNow,
                 }
               : null,
             allowEdit && canDelete
@@ -428,7 +528,7 @@ function AlertList({
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [canDelete, canEdit, isReportEnabled, toggleActive],
+    [canDelete, canEdit, isReportEnabled, isSmsEnabled, toggleActive],
   );
 
   const subMenuButtons: SubMenuProps['buttons'] = [];
@@ -575,6 +675,13 @@ function AlertList({
             id: 'report-tab',
             'aria-controls': 'report-list',
           },
+          {
+            name: 'SMS Alerts',
+            label: t('SMS Alerts'),
+            url: '/smsalert/list/',
+            usesRouter: true,
+            'data-test': 'sms-alert-list',
+          },
         ]}
         buttons={subMenuButtons}
       >
@@ -593,6 +700,7 @@ function AlertList({
         }}
         show={alertModalOpen}
         isReport={isReportEnabled}
+        isSms={isSmsEnabled}
         key={currentAlert?.id || generateKey()}
       />
       {currentAlertDeleting && (
@@ -611,6 +719,15 @@ function AlertList({
           title={t('Delete %s?', title)}
         />
       )}
+      <SendNowModal
+        show={sendNowModalOpen}
+        reports={reportsToSend}
+        onHide={() => {
+          setSendNowModalOpen(false);
+          setReportsToSend([]);
+        }}
+        onSend={handleSendNowSubmit}
+      />
       <ConfirmStatusChange
         title={t('Please confirm')}
         description={t(
@@ -622,6 +739,12 @@ function AlertList({
         {confirmDelete => {
           const bulkActions: ListViewProps['bulkActions'] = canDelete
             ? [
+                {
+                  key: 'send_now',
+                  name: t('Send now'),
+                  onSelect: handleBulkSendNow,
+                  type: 'primary',
+                },
                 {
                   key: 'delete',
                   name: t('Delete'),
@@ -649,6 +772,8 @@ function AlertList({
                 bulkActions={bulkActions}
                 bulkSelectEnabled={bulkSelectEnabled}
                 disableBulkSelect={toggleBulkSelect}
+                persistSelectionAcrossPages
+                selectionResetKey={selectionResetKey}
                 refreshData={refreshData}
                 addDangerToast={addDangerToast}
                 addSuccessToast={addSuccessToast}

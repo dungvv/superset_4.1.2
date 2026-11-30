@@ -565,7 +565,9 @@ test('renders tab selection when Dashboard is selected', async () => {
   expect(
     screen.getByRole('combobox', { name: /dashboard/i }),
   ).toBeInTheDocument();
-  expect(screen.getAllByText(/select tab/i)).toHaveLength(1);
+  // Unitel: the multi-tab selector only shows for dashboards with 2+ tabs (the
+  // default mock has none); its behaviour is covered further down
+  expect(screen.queryByText(/select tabs/i)).not.toBeInTheDocument();
 });
 
 test('changes to content options when chart is selected', async () => {
@@ -1487,4 +1489,53 @@ test('tabs metadata overwrites seeded filter options', async () => {
   expect(
     within(selectContainer).queryByTitle('Country'),
   ).not.toBeInTheDocument();
+});
+
+// Unitel: multi-select of the dashboard tabs (extra.dashboard_tabs)
+test('lists the dashboard tabs as they are now and drops saved tabs that were deleted', async () => {
+  fetchMock.removeRoute(FETCH_DASHBOARD_ENDPOINT);
+  fetchMock.get(
+    FETCH_DASHBOARD_ENDPOINT,
+    {
+      result: {
+        ...generateMockPayload(true),
+        extra: { dashboard_tabs: ['TAB-1', 'TAB-gone'] },
+      },
+    },
+    { name: FETCH_DASHBOARD_ENDPOINT },
+  );
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        all_tabs: {},
+        native_filters: {},
+        tab_tree: [
+          { value: 'TAB-1', title: 'Renamed tab' },
+          {
+            value: 'TAB-2',
+            title: 'Parent',
+            children: [{ value: 'TAB-3', title: 'Child' }],
+          },
+        ],
+      },
+    },
+    { name: tabsEndpoint },
+  );
+  render(<AlertReportModal {...generateMockedProps(false, true, true)} />, {
+    useRedux: true,
+  });
+  userEvent.click(screen.getByTestId('contents-panel'));
+
+  // the renamed tab shows its current name, the deleted one is gone
+  expect(await screen.findByText('Renamed tab')).toBeInTheDocument();
+  expect(screen.queryByText('TAB-gone')).not.toBeInTheDocument();
+  expect(
+    await screen.findByText(/1 saved tab\(s\) no longer exist/i),
+  ).toBeInTheDocument();
+
+  // nested tabs are offered through their innermost tab, labelled by path
+  userEvent.click(screen.getByRole('combobox', { name: /select tabs/i }));
+  expect(await screen.findByText('Parent › Child')).toBeInTheDocument();
 });

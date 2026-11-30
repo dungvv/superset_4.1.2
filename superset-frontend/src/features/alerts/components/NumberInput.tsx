@@ -44,7 +44,11 @@ export default function NumberInput({
       type="text"
       min={min}
       name={name}
-      value={value ? `${value}${!isFocused ? ` ${timeUnit}` : ''}` : ''}
+      value={
+        value === '' || value === undefined || value === null
+          ? ''
+          : `${value}${!isFocused ? ` ${timeUnit}` : ''}`
+      }
       placeholder={placeholder}
       onFocus={() => setIsFocused(true)}
       onBlur={() => setIsFocused(false)}

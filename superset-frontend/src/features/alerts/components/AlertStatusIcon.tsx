@@ -26,6 +26,7 @@ function getStatusColor(
   status: string,
   isReportEnabled: boolean,
   theme: SupersetTheme,
+  isSms = false,
 ) {
   switch (status) {
     case AlertState.Working:
@@ -46,9 +47,11 @@ function getStatusColor(
 export default function AlertStatusIcon({
   state,
   isReportEnabled = false,
+  isSms = false,
 }: {
   state: string;
   isReportEnabled: boolean;
+  isSms?: boolean;
 }) {
   const theme = useTheme();
   const lastStateConfig = {
@@ -59,23 +62,29 @@ export default function AlertStatusIcon({
   switch (state) {
     case AlertState.Success:
       lastStateConfig.icon = Icons.CheckOutlined;
-      lastStateConfig.label = isReportEnabled
-        ? t('Report sent')
-        : t('Alert triggered, notification sent');
+      lastStateConfig.label = isSms
+        ? t('SMS sent')
+        : isReportEnabled
+          ? t('Report sent')
+          : t('Alert triggered, notification sent');
       lastStateConfig.status = AlertState.Success;
       break;
     case AlertState.Working:
       lastStateConfig.icon = Icons.Running;
-      lastStateConfig.label = isReportEnabled
-        ? t('Report sending')
-        : t('Alert running');
+      lastStateConfig.label = isSms
+        ? t('SMS sending')
+        : isReportEnabled
+          ? t('Report sending')
+          : t('Alert running');
       lastStateConfig.status = AlertState.Working;
       break;
     case AlertState.Error:
       lastStateConfig.icon = Icons.CloseOutlined;
-      lastStateConfig.label = isReportEnabled
-        ? t('Report failed')
-        : t('Alert failed');
+      lastStateConfig.label = isSms
+        ? t('SMS failed')
+        : isReportEnabled
+          ? t('Report failed')
+          : t('Alert failed');
       lastStateConfig.status = AlertState.Error;
       break;
     case AlertState.Noop:
@@ -85,7 +94,9 @@ export default function AlertStatusIcon({
       break;
     case AlertState.Grace:
       lastStateConfig.icon = Icons.WarningOutlined;
-      lastStateConfig.label = t('Alert Triggered, In Grace Period');
+      lastStateConfig.label = isSms
+        ? t('SMS already sent, in grace period')
+        : t('Alert Triggered, In Grace Period');
       lastStateConfig.status = AlertState.Grace;
       break;
     default:

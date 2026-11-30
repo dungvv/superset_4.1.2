@@ -23,6 +23,7 @@ import {
   useEffect,
   useMemo,
   useCallback,
+  useRef,
   ReactNode,
 } from 'react';
 
@@ -64,7 +65,6 @@ import {
   Loading,
   Select,
   Switch,
-  TreeSelect,
   Button,
   type CheckboxChangeEvent,
 } from '@superset-ui/core/components';
@@ -127,6 +127,7 @@ export interface AlertReportModalProps {
   addDangerToast: (msg: string) => void;
   alert?: AlertObject | null;
   isReport?: boolean;
+  isSms?: boolean;
   onAdd?: (alert?: AlertObject) => void;
   onHide: () => void;
   show: boolean;
@@ -135,6 +136,7 @@ export interface AlertReportModalProps {
 const DEFAULT_WORKING_TIMEOUT = 3600;
 const DEFAULT_CRON_VALUE = '0 0 * * *'; // every day
 const DEFAULT_RETENTION = 90;
+const PHONE_REGEX = /^\+?[0-9]{8,15}$/;
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 const DEFAULT_NOTIFICATION_METHODS: NotificationMethodOption[] = [
@@ -250,10 +252,6 @@ const AdditionalStyles = css`
       flex: 1 1 auto;
     }
   }
-`;
-
-const StyledTreeSelect = styled(TreeSelect)`
-  width: 100%;
 `;
 
 const StyledSwitchContainer = styled.div`
@@ -428,6 +426,10 @@ export const TRANSLATIONS = {
   ALERT_CONDITION_TITLE: t('Alert condition'),
   ALERT_CONTENTS_TITLE: t('Alert contents'),
   REPORT_CONTENTS_TITLE: t('Report contents'),
+  SMS_CONTENTS_TITLE: t('SMS content'),
+  SMS_NOTIFICATION_TITLE: t('SMS recipients'),
+  SMS_CONTENT_ERROR_TEXT: t('sms content'),
+  SMS_RECIPIENTS_ERROR_TEXT: t('valid phone numbers'),
   SCHEDULE_TITLE: t('Schedule'),
   NOTIFICATION_TITLE: t('Notification method'),
   // Error text
@@ -480,6 +482,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   show,
   alert = null,
   isReport = false,
+  isSms = false,
   addSuccessToast,
 }) => {
   const theme = useTheme();
@@ -514,6 +517,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     DEFAULT_NOTIFICATION_FORMAT,
   );
   const [forceScreenshot, setForceScreenshot] = useState<boolean>(false);
+  // Unitel: CSV attachments are zipped unless unticked (extra.send_as_zip)
+  const [sendAsZip, setSendAsZip] = useState<boolean | undefined>(undefined);
 
   const [isScreenshot, setIsScreenshot] = useState<boolean>(false);
   useEffect(() => {
@@ -525,7 +530,22 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const [sourceOptions, setSourceOptions] = useState<MetaObject[]>([]);
   const [dashboardOptions, setDashboardOptions] = useState<MetaObject[]>([]);
   const [chartOptions, setChartOptions] = useState<MetaObject[]>([]);
-  const [tabOptions, setTabOptions] = useState<TabNode[]>([]);
+  // 6.1's single-tab TreeSelect is replaced by the multi-select below; its
+  // loader still runs for the native filters
+  const [, setTabOptions] = useState<TabNode[]>([]);
+  // Unitel: innermost tabs of the dashboard (nested tabs are captured through
+  // them). One image per picked tab, or every tab when none is picked; saved
+  // in extra.dashboard_tabs
+  const [dashboardTabOptions, setDashboardTabOptions] = useState<
+    { value: string; label: string }[]
+  >([]);
+  const [selectedDashboardTabs, setSelectedDashboardTabs] = useState<string[]>(
+    [],
+  );
+  const selectedDashboardTabsRef = useRef<string[]>([]);
+  selectedDashboardTabsRef.current = selectedDashboardTabs;
+  // saved tabs that no longer exist on the dashboard
+  const [removedTabCount, setRemovedTabCount] = useState(0);
   const [nativeFilterOptions, setNativeFilterOptions] = useState<
     {
       value: string;
@@ -557,9 +577,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     },
     [Sections.Content]: {
       hasErrors: false,
-      name: isReport
-        ? TRANSLATIONS.REPORT_CONTENTS_TITLE
-        : TRANSLATIONS.ALERT_CONTENTS_TITLE,
+      name: isSms
+        ? TRANSLATIONS.SMS_CONTENTS_TITLE
+        : isReport
+          ? TRANSLATIONS.REPORT_CONTENTS_TITLE
+          : TRANSLATIONS.ALERT_CONTENTS_TITLE,
       errors: [],
     },
     [Sections.Alert]: {
@@ -574,7 +596,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     },
     [Sections.Notification]: {
       hasErrors: false,
-      name: TRANSLATIONS.NOTIFICATION_TITLE,
+      name: isSms
+        ? TRANSLATIONS.SMS_NOTIFICATION_TITLE
+        : TRANSLATIONS.NOTIFICATION_TITLE,
       errors: [],
     },
   });
@@ -607,6 +631,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const [notificationSettings, setNotificationSettings] = useState<
     NotificationSetting[]
   >([]);
+  const [smsContent, setSmsContent] = useState<string>('');
+  const [smsRecipients, setSmsRecipients] = useState<string>('');
   const [emailSubject, setEmailSubject] = useState<string>('');
   const [emailError, setEmailError] = useState(false);
 
@@ -860,7 +886,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     setIsHidden(true);
     onHide();
     setNotificationSettings([]);
+    setSmsContent('');
+    setSmsRecipients('');
     setCurrentAlert({ ...defaultAlert });
+    setSelectedDashboardTabs([]);
+    setRemovedTabCount(0);
     setNotificationAddState('active');
   };
 
@@ -868,13 +898,21 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     // Notification Settings
     const recipients: Recipient[] = [];
 
+    if (isSms && smsRecipients.trim().length) {
+      recipients.push({
+        recipient_config_json: { target: smsRecipients.trim() },
+        type: NotificationMethodOption.SMS,
+      });
+    }
+
     notificationSettings.forEach(setting => {
+      if (isSms) return;
       if (setting.method && setting.recipients.length) {
         recipients.push({
           recipient_config_json: {
             target: setting.recipients,
-            ccTarget: setting.cc,
-            bccTarget: setting.bcc,
+            ...(setting.cc ? { ccTarget: setting.cc } : {}),
+            ...(setting.bcc ? { bccTarget: setting.bcc } : {}),
           },
           type: setting.method,
         });
@@ -916,16 +954,18 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
     const data: any = {
       ...currentAlert,
-      type: isReport ? 'Report' : 'Alert',
+      type: isSms ? 'SMS Alert' : isReport ? 'Report' : 'Alert',
       force_screenshot: shouldEnableForceScreenshot || forceScreenshot,
       validator_type: conditionNotNull ? 'not null' : 'operator',
       validator_config_json: conditionNotNull
         ? {}
         : currentAlert?.validator_config_json,
       chart:
-        contentType === ContentType.Chart ? currentAlert?.chart?.value : null,
+        !isSms && contentType === ContentType.Chart
+          ? currentAlert?.chart?.value
+          : null,
       dashboard:
-        contentType === ContentType.Dashboard
+        !isSms && contentType === ContentType.Dashboard
           ? currentAlert?.dashboard?.value
           : null,
       custom_width: isScreenshot ? currentAlert?.custom_width : undefined,
@@ -935,8 +975,21 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       ),
       recipients,
       report_format: reportFormat || DEFAULT_NOTIFICATION_FORMAT,
-      extra: contentType === ContentType.Dashboard ? currentAlert?.extra : {},
+      extra: {
+        ...(!isSms && contentType === ContentType.Dashboard
+          ? currentAlert?.extra
+          : {}),
+        send_as_zip: sendAsZip ?? true,
+        ...(isSms ? { sms_content: smsContent } : {}),
+        // no picked tab means every tab of the dashboard
+        ...(!isSms &&
+        contentType === ContentType.Dashboard &&
+        selectedDashboardTabs.length
+          ? { dashboard_tabs: selectedDashboardTabs }
+          : {}),
+      },
     };
+    if (!data.extra.dashboard_tabs) delete data.extra.dashboard_tabs;
 
     if (data.recipients && !data.recipients.length) {
       delete data.recipients;
@@ -1346,6 +1399,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     const { target } = event;
     const value = +target.value;
 
+    // the API accepts 1 second or more: 1 is as good as no grace period, so a
+    // typed 0 becomes 1. An empty box means the default (4 hours)
+    if (target.name === 'grace_period' && target.value.trim() === '0') {
+      updateAlertState(target.name, 1);
+      return;
+    }
     // Need to make sure grace period is not lower than TIMEOUT_MIN
     if (value === 0) {
       updateAlertState(target.name, undefined);
@@ -1372,6 +1431,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const onDashboardChange = (dashboard: SelectValue) => {
     updateAlertState('dashboard', dashboard || undefined);
     updateAlertState('chart', null);
+    setSelectedDashboardTabs([]);
+    setRemovedTabCount(0);
     if (tabsEnabled) {
       setTabOptions([]);
       updateAnchorState('');
@@ -1755,8 +1816,71 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     }
     updateValidationStatus(Sections.General, errors);
   };
+  const selectedDashboardId =
+    contentType === ContentType.Dashboard
+      ? currentAlert?.dashboard?.value
+      : undefined;
+
+  useEffect(() => {
+    if (!selectedDashboardId) {
+      setDashboardTabOptions([]);
+      setRemovedTabCount(0);
+      return undefined;
+    }
+    type TabTreeNode = {
+      value: string;
+      title: string;
+      children?: TabTreeNode[];
+    };
+    // innermost tabs only, labelled with their path
+    const flattenTabs = (
+      nodes: TabTreeNode[],
+      parentLabel = '',
+    ): { value: string; label: string }[] =>
+      nodes.flatMap(node => {
+        const label = parentLabel
+          ? `${parentLabel} › ${node.title}`
+          : node.title;
+        return node.children?.length
+          ? flattenTabs(node.children, label)
+          : [{ value: node.value, label }];
+      });
+    let cancelled = false;
+    SupersetClient.get({
+      endpoint: `/api/v1/dashboard/${selectedDashboardId}/tabs`,
+    })
+      .then(({ json }) => {
+        if (cancelled) return;
+        const leafTabs = flattenTabs(json?.result?.tab_tree || []);
+        // a single tab has nothing to choose from
+        const options = leafTabs.length > 1 ? leafTabs : [];
+        setDashboardTabOptions(options);
+        // drop tabs deleted from the dashboard since the save, and say so
+        const stillThere = (tab: string) =>
+          options.some(option => option.value === tab);
+        setRemovedTabCount(
+          selectedDashboardTabsRef.current.filter(tab => !stillThere(tab))
+            .length,
+        );
+        setSelectedDashboardTabs(tabs => tabs.filter(stillThere));
+      })
+      .catch(() => {
+        if (!cancelled) setDashboardTabOptions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDashboardId]);
+
   const validateContentSection = () => {
-    const errors = [];
+    const errors: string[] = [];
+    if (isSms) {
+      if (!smsContent.trim().length) {
+        errors.push(TRANSLATIONS.SMS_CONTENT_ERROR_TEXT);
+      }
+      updateValidationStatus(Sections.Content, errors);
+      return;
+    }
     if (
       !(
         (contentType === ContentType.Dashboard && !!currentAlert?.dashboard) ||
@@ -1822,7 +1946,18 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const validateNotificationSection = () => {
-    const errors = [];
+    const errors: string[] = [];
+    if (isSms) {
+      const numbers = smsRecipients
+        .split(/[,;\s]+/)
+        .map(number => number.trim())
+        .filter(Boolean);
+      if (!numbers.length || !numbers.every(n => PHONE_REGEX.test(n))) {
+        errors.push(TRANSLATIONS.SMS_RECIPIENTS_ERROR_TEXT);
+      }
+      updateValidationStatus(Sections.Notification, errors);
+      return;
+    }
     const hasErrors = !checkNotificationSettings();
 
     if (hasErrors) {
@@ -1944,6 +2079,24 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         };
       });
 
+      if (isSms) {
+        const smsRecipient = (resource.recipients || []).find(
+          r => r.type === NotificationMethodOption.SMS,
+        );
+        const smsConfig =
+          typeof smsRecipient?.recipient_config_json === 'string'
+            ? JSON.parse(smsRecipient.recipient_config_json)
+            : smsRecipient?.recipient_config_json;
+        setSmsRecipients(smsConfig?.target || '');
+      }
+      const savedExtra: Record<string, any> =
+        (typeof resource.extra === 'string'
+          ? JSON.parse(resource.extra)
+          : resource.extra) || {};
+      setSmsContent(savedExtra.sms_content || '');
+      setSendAsZip(savedExtra.send_as_zip);
+      setSelectedDashboardTabs(savedExtra.dashboard_tabs || []);
+
       setNotificationSettings(settings);
       setNotificationAddState(
         settings.length === allowedNotificationMethods.length
@@ -2031,6 +2184,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     notificationSettings,
     conditionNotNull,
     emailError,
+    smsContent,
+    smsRecipients,
   ]);
   useEffect(() => {
     enforceValidation();
@@ -2045,6 +2200,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     let titleText;
 
     switch (true) {
+      case isEditMode && isSms:
+        titleText = t('Edit SMS Alert');
+        break;
+      case isSms:
+        titleText = t('Add SMS Alert');
+        break;
       case isEditMode && isReport:
         titleText = t('Edit report');
         break;
@@ -2123,7 +2284,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               children: (
                 <div className="header-section">
                   <ModalFormField
-                    label={isReport ? t('Report name') : t('Alert name')}
+                    label={
+                      isReport
+                        ? t('Report name')
+                        : isSms
+                          ? t('SMS alert name')
+                          : t('Alert name')
+                    }
                     required
                   >
                     <Input
@@ -2157,7 +2324,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                     />
                   </ModalFormField>
                   <ModalFormField label={t('Description')}>
-                    <Input
+                    <Input.TextArea
+                      autoSize={{ minRows: 2, maxRows: 6 }}
                       name="description"
                       value={currentAlert ? currentAlert.description || '' : ''}
                       placeholder={t(
@@ -2174,7 +2342,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                       onChange={onActiveSwitch}
                     />
                     <div className="switch-label">
-                      {isReport ? t('Report is active') : t('Alert is active')}
+                      {isReport
+                        ? t('Report is active')
+                        : isSms
+                          ? t('SMS alert is active')
+                          : t('Alert is active')}
                     </div>
                   </StyledSwitchContainer>
                 </div>
@@ -2227,9 +2399,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                           <div className="control-label">
                             {t('SQL Query')}
                             <InfoTooltip
-                              tooltip={t(
-                                'The result of this query must be a value capable of numeric interpretation e.g. 1, 1.0, or "1" (compatible with Python\'s float() function).',
-                              )}
+                              tooltip={
+                                isSms
+                                  ? t(
+                                      'The query must return exactly 1 row and 1 column. Its value is compared with the threshold, and can be inserted in the SMS content as {column_name} (the column name or alias).',
+                                    )
+                                  : t(
+                                      'The result of this query must be a value capable of numeric interpretation e.g. 1, 1.0, or "1" (compatible with Python\'s float() function).',
+                                    )
+                              }
                             />
                             <span className="required">*</span>
                           </div>
@@ -2300,279 +2478,376 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                     ),
                   },
                 ]),
-            {
-              key: 'contents',
-              label: (
-                <CollapseLabelInModal
-                  title={
-                    isReport
-                      ? TRANSLATIONS.REPORT_CONTENTS_TITLE
-                      : TRANSLATIONS.ALERT_CONTENTS_TITLE
-                  }
-                  subtitle={t('Customize data source, filters, and layout.')}
-                  validateCheckStatus={
-                    !validationStatus[Sections.Content].hasErrors
-                  }
-                  testId="contents-panel"
-                />
-              ),
-              children: (
-                <>
-                  <StyledInputContainer>
-                    <div className="control-label">
-                      {t('Content type')}
-                      <span className="required">*</span>
-                    </div>
-                    <Select
-                      ariaLabel={t('Select content type')}
-                      onChange={onContentTypeChange}
-                      value={contentType}
-                      options={CONTENT_TYPE_OPTIONS}
-                      placeholder={t('Select content type')}
-                    />
-                  </StyledInputContainer>
-                  <StyledInputContainer>
-                    {contentType === ContentType.Chart ? (
-                      <>
+            ...(isSms
+              ? [
+                  {
+                    key: 'contents',
+                    label: (
+                      <CollapseLabelInModal
+                        title={TRANSLATIONS.SMS_CONTENTS_TITLE}
+                        subtitle={t(
+                          'Write the SMS text. Use {column_name} to insert a value returned by the alert query.',
+                        )}
+                        validateCheckStatus={
+                          !validationStatus[Sections.Content].hasErrors
+                        }
+                        testId="sms-contents-panel"
+                      />
+                    ),
+                    children: (
+                      <StyledInputContainer css={noMarginBottom}>
                         <div className="control-label">
-                          {t('Select chart')}
+                          {t('Message')}
                           <span className="required">*</span>
                         </div>
-                        <AsyncSelect
-                          ariaLabel={t('Chart')}
-                          name="chart"
-                          value={
-                            currentAlert?.chart?.label &&
-                            currentAlert?.chart?.value
-                              ? {
-                                  value: currentAlert.chart.value,
-                                  label: currentAlert.chart.label,
+                        <div className="input-container">
+                          <Input.TextArea
+                            name="sms_content"
+                            data-test="sms-content"
+                            rows={5}
+                            value={smsContent}
+                            placeholder={t(
+                              'e.g. Revenue of {Partner} dropped to {Revenue}',
+                            )}
+                            onChange={event =>
+                              setSmsContent(event.target.value)
+                            }
+                          />
+                        </div>
+                        <div className="helper">
+                          {t(
+                            'A warning icon is always added at the start of the message. Use {column_name} to insert the value returned by the alert query.',
+                          )}
+                        </div>
+                      </StyledInputContainer>
+                    ),
+                  },
+                ]
+              : [
+                  {
+                    key: 'contents',
+                    label: (
+                      <CollapseLabelInModal
+                        title={
+                          isReport
+                            ? TRANSLATIONS.REPORT_CONTENTS_TITLE
+                            : TRANSLATIONS.ALERT_CONTENTS_TITLE
+                        }
+                        subtitle={t(
+                          'Customize data source, filters, and layout.',
+                        )}
+                        validateCheckStatus={
+                          !validationStatus[Sections.Content].hasErrors
+                        }
+                        testId="contents-panel"
+                      />
+                    ),
+                    children: (
+                      <>
+                        <StyledInputContainer>
+                          <div className="control-label">
+                            {t('Content type')}
+                            <span className="required">*</span>
+                          </div>
+                          <Select
+                            ariaLabel={t('Select content type')}
+                            onChange={onContentTypeChange}
+                            value={contentType}
+                            options={CONTENT_TYPE_OPTIONS}
+                            placeholder={t('Select content type')}
+                          />
+                        </StyledInputContainer>
+                        <StyledInputContainer>
+                          {contentType === ContentType.Chart ? (
+                            <>
+                              <div className="control-label">
+                                {t('Select chart')}
+                                <span className="required">*</span>
+                              </div>
+                              <AsyncSelect
+                                ariaLabel={t('Chart')}
+                                name="chart"
+                                value={
+                                  currentAlert?.chart?.label &&
+                                  currentAlert?.chart?.value
+                                    ? {
+                                        value: currentAlert.chart.value,
+                                        label: currentAlert.chart.label,
+                                      }
+                                    : undefined
                                 }
-                              : undefined
-                          }
-                          options={loadChartOptions}
-                          onChange={onChartChange}
-                          placeholder={t('Select chart to use')}
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <div className="control-label">
-                          {t('Select dashboard')}
-                          <span className="required">*</span>
-                        </div>
-                        <AsyncSelect
-                          ariaLabel={t('Dashboard')}
-                          name="dashboard"
-                          value={
-                            currentAlert?.dashboard?.label &&
-                            currentAlert?.dashboard?.value
-                              ? {
-                                  value: currentAlert.dashboard.value,
-                                  label: currentAlert.dashboard.label,
+                                options={loadChartOptions}
+                                onChange={onChartChange}
+                                placeholder={t('Select chart to use')}
+                              />
+                            </>
+                          ) : (
+                            <>
+                              <div className="control-label">
+                                {t('Select dashboard')}
+                                <span className="required">*</span>
+                              </div>
+                              <AsyncSelect
+                                ariaLabel={t('Dashboard')}
+                                name="dashboard"
+                                value={
+                                  currentAlert?.dashboard?.label &&
+                                  currentAlert?.dashboard?.value
+                                    ? {
+                                        value: currentAlert.dashboard.value,
+                                        label: currentAlert.dashboard.label,
+                                      }
+                                    : undefined
                                 }
-                              : undefined
+                                options={loadDashboardOptions}
+                                onChange={onDashboardChange}
+                                placeholder={t('Select dashboard to use')}
+                              />
+                            </>
+                          )}
+                        </StyledInputContainer>
+                        <StyledInputContainer
+                          css={
+                            ['PDF', 'TEXT', 'CSV'].includes(reportFormat) &&
+                            noMarginBottom
                           }
-                          options={loadDashboardOptions}
-                          onChange={onDashboardChange}
-                          placeholder={t('Select dashboard to use')}
-                        />
-                      </>
-                    )}
-                  </StyledInputContainer>
-                  <StyledInputContainer
-                    css={
-                      ['PDF', 'TEXT', 'CSV'].includes(reportFormat) &&
-                      noMarginBottom
-                    }
-                  >
-                    {formatOptionEnabled && (
-                      <>
-                        <div className="control-label">
-                          {t('Content format')}
-                          <span className="required">*</span>
-                        </div>
-                        <Select
-                          ariaLabel={t('Select format')}
-                          onChange={onFormatChange}
-                          value={reportFormat}
-                          options={
-                            contentType === ContentType.Dashboard
-                              ? ['pdf', 'png'].map(
-                                  key =>
-                                    FORMAT_OPTIONS[key as FORMAT_OPTIONS_KEY],
-                                )
-                              : /* If chart is of text based viz type: show text
-                  format option */
-                                TEXT_BASED_VISUALIZATION_TYPES.includes(
-                                    chartVizType,
-                                  )
-                                ? Object.values(FORMAT_OPTIONS)
-                                : ['pdf', 'png', 'csv'].map(
-                                    key =>
-                                      FORMAT_OPTIONS[key as FORMAT_OPTIONS_KEY],
-                                  )
-                          }
-                          placeholder={t('Select format')}
-                        />
-                      </>
-                    )}
-                  </StyledInputContainer>
-                  {tabsEnabled && contentType === ContentType.Dashboard && (
-                    <StyledInputContainer>
-                      <>
-                        <div className="control-label">{t('Select tab')}</div>
-                        <StyledTreeSelect
-                          disabled={tabOptions?.length === 0}
-                          treeData={tabOptions}
-                          value={currentAlert?.extra?.dashboard?.anchor}
-                          onSelect={updateAnchorState}
-                          placeholder={t('Select a tab')}
-                        />
-                      </>
-                    </StyledInputContainer>
-                  )}
-                  {filtersEnabled && contentType === ContentType.Dashboard && (
-                    <StyledInputContainer>
-                      <AntdForm
-                        className="filters"
-                        name="form"
-                        autoComplete="off"
-                      >
-                        <AntdForm.List
-                          name="filters"
-                          initialValue={nativeFilterData} // only show one filter field on create
                         >
-                          {(fields, { add, remove }) => (
-                            <div>
-                              {fields.map(({ key, name: idx }) => (
-                                <div className="filters-container" key={key}>
-                                  <div className="filters-dash-container">
-                                    <div className="control-label">
-                                      <span className="label-with-tooltip">
-                                        {t('Dashboard Filter')}
-                                      </span>
-                                      <InfoTooltip
-                                        tooltip={t(
-                                          'Choose from existing dashboard filters and select a value to refine your report results.',
-                                        )}
-                                      />
-                                    </div>
-                                    <Select
-                                      disabled={
-                                        nativeFilterOptions?.length < 1 &&
-                                        !nativeFilterData[idx]?.filterName
-                                      }
-                                      ariaLabel={t('Select Filter')}
-                                      placeholder={t('Select Filter')}
-                                      value={
-                                        nativeFilterData[idx]?.nativeFilterId
-                                      }
-                                      options={filterNativeFilterOptions(idx)}
-                                      onChange={value =>
-                                        onChangeDashboardFilter(
-                                          idx,
-                                          String(value),
+                          {formatOptionEnabled && (
+                            <>
+                              <div className="control-label">
+                                {t('Content format')}
+                                <span className="required">*</span>
+                              </div>
+                              <Select
+                                ariaLabel={t('Select format')}
+                                onChange={onFormatChange}
+                                value={reportFormat}
+                                options={
+                                  contentType === ContentType.Dashboard
+                                    ? ['pdf', 'png'].map(
+                                        key =>
+                                          FORMAT_OPTIONS[
+                                            key as FORMAT_OPTIONS_KEY
+                                          ],
+                                      )
+                                    : /* If chart is of text based viz type: show text
+                  format option */
+                                      TEXT_BASED_VISUALIZATION_TYPES.includes(
+                                          chartVizType,
                                         )
-                                      }
-                                      onClear={() => {
-                                        const updatedFilters = [
-                                          ...nativeFilterData,
-                                        ];
-                                        updatedFilters[idx] = {
-                                          nativeFilterId: null,
-                                          columnLabel: '',
-                                          columnName: '',
-                                          filterName: '',
-                                          filterValues: [],
-                                        };
-                                        setNativeFilterData(updatedFilters);
-                                      }}
-                                      css={css`
-                                        flex: 1;
-                                      `}
-                                      oneLine
-                                      allowClear
-                                    />
-                                  </div>
-                                  <div className="filters-dashvalue-container">
-                                    <div className="control-label">
-                                      {t('Value')}
-                                    </div>
-                                    {renderFilterValueSelect(
-                                      nativeFilterData[idx],
-                                      idx,
-                                    )}
-                                  </div>
-                                  {(idx !== 0 || isEditMode) && (
-                                    <div className="filters-delete">
-                                      <Icons.DeleteOutlined
-                                        iconSize="xl"
-                                        className="filters-trashcan"
-                                        onClick={() => {
-                                          handleRemoveFilterField(idx);
-                                          remove(idx);
-                                        }}
-                                      />
-                                    </div>
-                                  )}
-                                </div>
-                              ))}
-                              {filterNativeFilterOptions().length > 0 && (
-                                <Button
-                                  buttonStyle="link"
-                                  onClick={() => {
-                                    handleAddFilterField();
-                                    add();
-                                  }}
-                                >
-                                  + {t('Apply another dashboard filter')}
-                                </Button>
-                              )}
+                                      ? Object.values(FORMAT_OPTIONS)
+                                      : ['pdf', 'png', 'csv'].map(
+                                          key =>
+                                            FORMAT_OPTIONS[
+                                              key as FORMAT_OPTIONS_KEY
+                                            ],
+                                        )
+                                }
+                                placeholder={t('Select format')}
+                              />
+                            </>
+                          )}
+                          {formatOptionEnabled && reportFormat === 'CSV' && (
+                            <div style={{ marginTop: '8px' }}>
+                              <Checkbox
+                                checked={sendAsZip ?? true}
+                                onChange={(e: any) =>
+                                  setSendAsZip(e.target.checked)
+                                }
+                              >
+                                {t('Send as ZIP')}
+                              </Checkbox>
                             </div>
                           )}
-                        </AntdForm.List>
-                      </AntdForm>
-                    </StyledInputContainer>
-                  )}
-                  {isScreenshot && (
-                    <StyledInputContainer
-                      css={
-                        !isReport &&
-                        contentType === ContentType.Chart &&
-                        noMarginBottom
-                      }
-                    >
-                      <div className="control-label">
-                        {t('Screenshot width')}
-                      </div>
-                      <div className="input-container">
-                        <InputNumber
-                          type="number"
-                          name="custom_width"
-                          value={currentAlert?.custom_width || undefined}
-                          min={600}
-                          max={2400}
-                          placeholder={t('Input custom width in pixels')}
-                          onChange={onCustomWidthChange}
-                        />
-                      </div>
-                    </StyledInputContainer>
-                  )}
-                  {(isReport || contentType === ContentType.Dashboard) && (
-                    <div className="inline-container">
-                      <Checkbox
-                        data-test="bypass-cache"
-                        checked={forceScreenshot}
-                        onChange={onForceScreenshotChange}
-                      >
-                        {t('Ignore cache when generating report')}
-                      </Checkbox>
-                    </div>
-                  )}
-                </>
-              ),
-            },
+                        </StyledInputContainer>
+                        {contentType === ContentType.Dashboard &&
+                          dashboardTabOptions.length > 0 && (
+                            <StyledInputContainer>
+                              <div className="control-label">
+                                {t('Select tabs')}
+                                <InfoTooltip
+                                  tooltip={t(
+                                    'The report captures one image per selected tab, in a single file for PDF. Leave empty to capture every tab.',
+                                  )}
+                                />
+                              </div>
+                              <Select
+                                ariaLabel={t('Select tabs')}
+                                mode="multiple"
+                                allowClear
+                                value={selectedDashboardTabs}
+                                options={dashboardTabOptions}
+                                onChange={(tabs: string[]) =>
+                                  setSelectedDashboardTabs(tabs || [])
+                                }
+                                placeholder={t('All tabs')}
+                              />
+                              {removedTabCount > 0 && (
+                                <div className="helper">
+                                  {t(
+                                    '%s saved tab(s) no longer exist on this dashboard and were removed from the selection. Save to apply.',
+                                    removedTabCount,
+                                  )}
+                                </div>
+                              )}
+                            </StyledInputContainer>
+                          )}
+                        {filtersEnabled &&
+                          contentType === ContentType.Dashboard && (
+                            <StyledInputContainer>
+                              <AntdForm
+                                className="filters"
+                                name="form"
+                                autoComplete="off"
+                              >
+                                <AntdForm.List
+                                  name="filters"
+                                  initialValue={nativeFilterData} // only show one filter field on create
+                                >
+                                  {(fields, { add, remove }) => (
+                                    <div>
+                                      {fields.map(({ key, name: idx }) => (
+                                        <div
+                                          className="filters-container"
+                                          key={key}
+                                        >
+                                          <div className="filters-dash-container">
+                                            <div className="control-label">
+                                              <span className="label-with-tooltip">
+                                                {t('Dashboard Filter')}
+                                              </span>
+                                              <InfoTooltip
+                                                tooltip={t(
+                                                  'Choose from existing dashboard filters and select a value to refine your report results.',
+                                                )}
+                                              />
+                                            </div>
+                                            <Select
+                                              disabled={
+                                                nativeFilterOptions?.length <
+                                                  1 &&
+                                                !nativeFilterData[idx]
+                                                  ?.filterName
+                                              }
+                                              ariaLabel={t('Select Filter')}
+                                              placeholder={t('Select Filter')}
+                                              value={
+                                                nativeFilterData[idx]
+                                                  ?.nativeFilterId
+                                              }
+                                              options={filterNativeFilterOptions(
+                                                idx,
+                                              )}
+                                              onChange={value =>
+                                                onChangeDashboardFilter(
+                                                  idx,
+                                                  String(value),
+                                                )
+                                              }
+                                              onClear={() => {
+                                                const updatedFilters = [
+                                                  ...nativeFilterData,
+                                                ];
+                                                updatedFilters[idx] = {
+                                                  nativeFilterId: null,
+                                                  columnLabel: '',
+                                                  columnName: '',
+                                                  filterName: '',
+                                                  filterValues: [],
+                                                };
+                                                setNativeFilterData(
+                                                  updatedFilters,
+                                                );
+                                              }}
+                                              css={css`
+                                                flex: 1;
+                                              `}
+                                              oneLine
+                                              allowClear
+                                            />
+                                          </div>
+                                          <div className="filters-dashvalue-container">
+                                            <div className="control-label">
+                                              {t('Value')}
+                                            </div>
+                                            {renderFilterValueSelect(
+                                              nativeFilterData[idx],
+                                              idx,
+                                            )}
+                                          </div>
+                                          {(idx !== 0 || isEditMode) && (
+                                            <div className="filters-delete">
+                                              <Icons.DeleteOutlined
+                                                iconSize="xl"
+                                                className="filters-trashcan"
+                                                onClick={() => {
+                                                  handleRemoveFilterField(idx);
+                                                  remove(idx);
+                                                }}
+                                              />
+                                            </div>
+                                          )}
+                                        </div>
+                                      ))}
+                                      {filterNativeFilterOptions().length >
+                                        0 && (
+                                        <Button
+                                          buttonStyle="link"
+                                          onClick={() => {
+                                            handleAddFilterField();
+                                            add();
+                                          }}
+                                        >
+                                          +{' '}
+                                          {t('Apply another dashboard filter')}
+                                        </Button>
+                                      )}
+                                    </div>
+                                  )}
+                                </AntdForm.List>
+                              </AntdForm>
+                            </StyledInputContainer>
+                          )}
+                        {isScreenshot && (
+                          <StyledInputContainer
+                            css={
+                              !isReport &&
+                              contentType === ContentType.Chart &&
+                              noMarginBottom
+                            }
+                          >
+                            <div className="control-label">
+                              {t('Screenshot width')}
+                            </div>
+                            <div className="input-container">
+                              <InputNumber
+                                type="number"
+                                name="custom_width"
+                                value={currentAlert?.custom_width || undefined}
+                                min={600}
+                                max={2400}
+                                placeholder={t('Input custom width in pixels')}
+                                onChange={onCustomWidthChange}
+                              />
+                            </div>
+                          </StyledInputContainer>
+                        )}
+                        {(isReport ||
+                          contentType === ContentType.Dashboard) && (
+                          <div className="inline-container">
+                            <Checkbox
+                              data-test="bypass-cache"
+                              checked={forceScreenshot}
+                              onChange={onForceScreenshotChange}
+                            >
+                              {t('Ignore cache when generating report')}
+                            </Checkbox>
+                          </div>
+                        )}
+                      </>
+                    ),
+                  },
+                ]),
             {
               key: 'schedule',
               label: (
@@ -2648,11 +2923,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                           <NumberInput
                             min={1}
                             name="grace_period"
-                            value={currentAlert?.grace_period || ''}
+                            value={currentAlert?.grace_period ?? ''}
                             placeholder={t('Time in seconds')}
                             onChange={onTimeoutVerifyChange}
                             timeUnit={t('seconds')}
                           />
+                        </div>
+                        <div className="helper">
+                          {t('Default: 4 hours. Enter 1 to never wait.')}
                         </div>
                       </>
                     )}
@@ -2664,7 +2942,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               key: 'notification',
               label: (
                 <CollapseLabelInModal
-                  title={TRANSLATIONS.NOTIFICATION_TITLE}
+                  title={
+                    isSms
+                      ? TRANSLATIONS.SMS_NOTIFICATION_TITLE
+                      : TRANSLATIONS.NOTIFICATION_TITLE
+                  }
                   subtitle={t('Choose notification method and recipients.')}
                   validateCheckStatus={
                     !validationStatus[Sections.Notification].hasErrors
@@ -2674,31 +2956,54 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               ),
               children: (
                 <>
-                  {notificationSettings.map((notificationSetting, i) => (
-                    <StyledNotificationMethodWrapper>
-                      <NotificationMethod
-                        setting={notificationSetting}
-                        index={i}
-                        key={`NotificationMethod-${i}`}
-                        onUpdate={updateNotificationSetting}
-                        onRemove={removeNotificationSetting}
-                        onInputChange={onInputChange}
-                        email_subject={currentAlert?.email_subject || ''}
-                        defaultSubject={emailSubject || ''}
-                        setErrorSubject={handleErrorUpdate}
-                      />
-                    </StyledNotificationMethodWrapper>
-                  ))}
+                  {isSms && (
+                    <StyledInputContainer css={noMarginBottom}>
+                      <div className="control-label">
+                        {t('Phone numbers')}
+                        <span className="required">*</span>
+                      </div>
+                      <div className="input-container">
+                        <Input.TextArea
+                          name="sms_recipients"
+                          data-test="sms-recipients"
+                          value={smsRecipients}
+                          onChange={event =>
+                            setSmsRecipients(event.target.value)
+                          }
+                        />
+                      </div>
+                      <div className="helper">
+                        {t('Phone numbers are separated by "," or ";"')}
+                      </div>
+                    </StyledInputContainer>
+                  )}
+                  {!isSms &&
+                    notificationSettings.map((notificationSetting, i) => (
+                      <StyledNotificationMethodWrapper>
+                        <NotificationMethod
+                          setting={notificationSetting}
+                          index={i}
+                          key={`NotificationMethod-${i}`}
+                          onUpdate={updateNotificationSetting}
+                          onRemove={removeNotificationSetting}
+                          onInputChange={onInputChange}
+                          email_subject={currentAlert?.email_subject || ''}
+                          defaultSubject={emailSubject || ''}
+                          setErrorSubject={handleErrorUpdate}
+                        />
+                      </StyledNotificationMethodWrapper>
+                    ))}
                   {
                     // Prohibit 'add notification method' button if only one present
-                    allowedNotificationMethodsCount >
-                      notificationSettings.length && (
-                      <NotificationMethodAdd
-                        data-test="notification-add"
-                        status={notificationAddState}
-                        onClick={onNotificationAdd}
-                      />
-                    )
+                    !isSms &&
+                      allowedNotificationMethodsCount >
+                        notificationSettings.length && (
+                        <NotificationMethodAdd
+                          data-test="notification-add"
+                          status={notificationAddState}
+                          onClick={onNotificationAdd}
+                        />
+                      )
                   }
                 </>
               ),

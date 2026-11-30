@@ -157,6 +157,19 @@ const bulkSelectColumnConfig = {
   size: 'sm',
 };
 
+// Header checkbox scoped to the loaded page, so selections kept on other
+// pages don't make it look checked/indeterminate.
+const pageScopedBulkSelectColumnConfig = {
+  ...bulkSelectColumnConfig,
+  Header: ({ getToggleAllPageRowsSelectedProps }: any) => (
+    <Checkbox
+      {...getToggleAllPageRowsSelectedProps()}
+      id="header-toggle-all"
+      data-test="header-toggle-all"
+    />
+  ),
+};
+
 const ViewModeContainer = styled.div`
   ${({ theme }) => `
     padding-right: ${theme.sizeUnit * 4}px;
@@ -265,6 +278,9 @@ export interface ListViewProps<T extends object = any> {
   columnsForWrapText?: string[];
   enableBulkTag?: boolean;
   bulkTagResourceName?: string;
+  persistSelectionAcrossPages?: boolean;
+  // Clears the bulk selection whenever this value changes.
+  selectionResetKey?: unknown;
 }
 
 export function ListView<T extends object = any>({
@@ -293,6 +309,8 @@ export function ListView<T extends object = any>({
   bulkTagResourceName,
   addSuccessToast,
   addDangerToast,
+  persistSelectionAcrossPages = false,
+  selectionResetKey,
 }: ListViewProps<T>) {
   const {
     getTableProps,
@@ -306,11 +324,15 @@ export function ListView<T extends object = any>({
     setSortBy,
     selectedFlatRows,
     toggleAllRowsSelected,
+    clearSelection,
     setViewMode,
     state: { pageIndex, pageSize, internalFilters, sortBy, viewMode },
     query,
   } = useListViewState({
-    bulkSelectColumnConfig,
+    bulkSelectColumnConfig: persistSelectionAcrossPages
+      ? pageScopedBulkSelectColumnConfig
+      : bulkSelectColumnConfig,
+    persistSelectionAcrossPages,
     bulkSelectMode: bulkSelectEnabled && Boolean(bulkActions.length),
     columns,
     count,
@@ -351,8 +373,12 @@ export function ListView<T extends object = any>({
 
   useEffect(() => {
     // discard selections if bulk select is disabled
-    if (!bulkSelectEnabled) toggleAllRowsSelected(false);
-  }, [bulkSelectEnabled, toggleAllRowsSelected]);
+    if (!bulkSelectEnabled) clearSelection();
+  }, [bulkSelectEnabled, clearSelection]);
+
+  useEffect(() => {
+    if (selectionResetKey !== undefined) clearSelection();
+  }, [selectionResetKey, clearSelection]);
 
   useEffect(() => {
     if (!loading && pageIndex > pageCount - 1 && pageCount > 0) {
@@ -417,7 +443,7 @@ export function ListView<T extends object = any>({
                         role="button"
                         tabIndex={0}
                         className="deselect-all"
-                        onClick={() => toggleAllRowsSelected(false)}
+                        onClick={clearSelection}
                       >
                         {t('Deselect all')}
                       </span>

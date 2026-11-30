@@ -47,6 +47,7 @@ export enum NotificationMethodOption {
   Slack = 'Slack',
   SlackV2 = 'SlackV2',
   Webhook = 'Webhook',
+  SMS = 'SMS',
 }
 
 export type SelectValue = {
@@ -110,6 +111,10 @@ export type ExtraNativeFilter = {
 
 export type Extra = {
   dashboard?: DashboardState;
+  // Unitel
+  dashboard_tabs?: string[];
+  send_as_zip?: boolean;
+  sms_content?: string;
 };
 
 export type Operator = '<' | '>' | '<=' | '>=' | '==' | '!=' | 'not null';

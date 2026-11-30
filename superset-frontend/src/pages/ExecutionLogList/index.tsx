@@ -39,6 +39,14 @@ import { AnnotationObject } from 'src/features/annotations/types';
 
 const PAGE_SIZE = 25;
 
+// Vietnam timezone (UTC+7) - hardcoded per project requirement
+const VN_TIMEZONE = 'Asia/Ho_Chi_Minh';
+
+// The API returns naive UTC timestamps (no "Z" suffix), so they must be
+// parsed as UTC; `new Date()` would treat them as browser-local time.
+const formatVnDateTime = (value: string | number | Date) =>
+  dayjs.utc(value).tz(VN_TIMEZONE).format('YYYY-MM-DD hh:mm:ss a');
+
 const StyledHeader = styled.div`
   ${({ theme }) => css`
     display: flex;
@@ -58,12 +66,14 @@ interface ExecutionLogProps {
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
   isReportEnabled: boolean;
+  isSmsEnabled?: boolean;
 }
 
 function ExecutionLog({
   addDangerToast,
   addSuccessToast,
   isReportEnabled,
+  isSmsEnabled = false,
 }: ExecutionLogProps) {
   const { alertId }: any = useParams();
   const {
@@ -99,7 +109,11 @@ function ExecutionLog({
             original: { state },
           },
         }: any) => (
-          <AlertStatusIcon state={state} isReportEnabled={isReportEnabled} />
+          <AlertStatusIcon
+            state={state}
+            isReportEnabled={isReportEnabled}
+            isSms={isSmsEnabled}
+          />
         ),
         accessor: 'state',
         Header: t('State'),
@@ -124,10 +138,9 @@ function ExecutionLog({
           row: {
             original: { scheduled_dttm: scheduledDttm },
           },
-        }: any) =>
-          dayjs(new Date(scheduledDttm)).format('YYYY-MM-DD hh:mm:ss a'),
+        }: any) => formatVnDateTime(scheduledDttm),
         accessor: 'scheduled_dttm',
-        Header: t('Scheduled at (UTC)'),
+        Header: t('Scheduled at (VN)'),
         id: 'scheduled_dttm',
       },
       {
@@ -137,8 +150,8 @@ function ExecutionLog({
           },
         }: {
           row: { original: AnnotationObject };
-        }) => dayjs(new Date(startDttm)).format('YYYY-MM-DD hh:mm:ss a'),
-        Header: t('Start at (UTC)'),
+        }) => formatVnDateTime(startDttm),
+        Header: t('Start at (VN)'),
         accessor: 'start_dttm',
         id: 'start_dttm',
       },
@@ -181,9 +194,11 @@ function ExecutionLog({
         id: 'error_message',
       },
     ],
-    [isReportEnabled],
+    [isReportEnabled, isSmsEnabled],
   );
-  const path = `/${isReportEnabled ? 'report' : 'alert'}/list/`;
+  let basePath = isReportEnabled ? 'report' : 'alert';
+  if (isSmsEnabled) basePath = 'smsalert';
+  const path = `/${basePath}/list/`;
   const ALERT_TEXT = t('Alert');
   const REPORT_TEXT = t('Report');
 
@@ -196,9 +211,11 @@ function ExecutionLog({
               {alertResource
                 ? alertResource.type === 'Alert'
                   ? `${ALERT_TEXT}:`
-                  : alertResource.type === 'Report'
-                    ? `${REPORT_TEXT}:`
-                    : null
+                  : alertResource.type === 'SMS Alert'
+                    ? `${t('SMS Alert')}:`
+                    : alertResource.type === 'Report'
+                      ? `${REPORT_TEXT}:`
+                      : null
                 : null}{' '}
               {alertResource?.name}
             </span>

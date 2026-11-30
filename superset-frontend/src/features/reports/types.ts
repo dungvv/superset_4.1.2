@@ -65,4 +65,7 @@ export interface ReportObject {
   force_screenshot: boolean;
   custom_width?: number | null;
   error?: string;
+  // Unitel: CSV attachment zipped unless false
+  extra?: { send_as_zip?: boolean; [key: string]: any };
+  send_as_zip?: boolean;
 }

@@ -35,6 +35,7 @@ import {
   editReport,
 } from 'src/features/reports/ReportModal/actions';
 import {
+  Checkbox,
   Input,
   LabeledErrorBoundInput,
   type CronError,
@@ -204,6 +205,13 @@ function ReportModal({
       crontab: currentReport.crontab,
       report_format: currentReport.report_format || defaultNotificationFormat,
       timezone: currentReport.timezone,
+      extra: {
+        ...currentReport.extra,
+        send_as_zip:
+          currentReport.send_as_zip !== undefined
+            ? currentReport.send_as_zip
+            : true,
+      },
     };
 
     setCurrentReport({ isSubmitting: true, error: undefined });
@@ -282,6 +290,19 @@ function ReportModal({
             },
           ]}
         />
+        {(currentReport.report_format || defaultNotificationFormat) ===
+          NotificationFormats.CSV && (
+          <div style={{ marginLeft: '12px', marginTop: '8px' }}>
+            <Checkbox
+              checked={currentReport.send_as_zip ?? true}
+              onChange={(e: any) =>
+                setCurrentReport({ send_as_zip: e.target.checked })
+              }
+            >
+              {t('Send as ZIP')}
+            </Checkbox>
+          </div>
+        )}
       </div>
     </>
   );

@@ -283,6 +283,20 @@ export const routes: Routes = [
     },
   },
   {
+    path: '/smsalert/list/',
+    Component: AlertReportList,
+    props: {
+      isSmsEnabled: true,
+    },
+  },
+  {
+    path: '/smsalert/:alertId/log/',
+    Component: ExecutionLogList,
+    props: {
+      isSmsEnabled: true,
+    },
+  },
+  {
     path: '/alert/:alertId/log/',
     Component: ExecutionLogList,
   },

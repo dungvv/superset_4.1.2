@@ -58,6 +58,12 @@ export default function RecipientIcon({ type }: { type: string }) {
       );
       recipientIconConfig.label = NotificationMethodOption.Webhook;
       break;
+    case NotificationMethodOption.SMS:
+      recipientIconConfig.icon = (
+        <Icons.CommentOutlined css={notificationStyledIcon} iconSize="l" />
+      );
+      recipientIconConfig.label = NotificationMethodOption.SMS;
+      break;
     default:
       recipientIconConfig.icon = null;
       recipientIconConfig.label = '';
