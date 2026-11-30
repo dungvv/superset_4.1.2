@@ -111,6 +111,17 @@ test('style template stays inside the chart scope', () => {
   expect(scopedChartCss('@import url(x.css); .a {}')).toBe(' .a {}');
   expect(scopedChartCss('} body { display: none } .a {')).toBeNull();
   expect(scopedChartCss('.a { color: red; ')).toBeNull();
+  // braces hidden from a naive counter must not escape the scope
+  expect(scopedChartCss('/*{*/} body { display: none }')).toBe(null);
+  expect(scopedChartCss('.a { content: "{" } } body { x: 1 } .b {')).toBe(null);
+  expect(scopedChartCss(".a { content: '}' }")).toBe(null);
+  expect(scopedChartCss('.a { content: "\\7d" }')).toBe(null);
+  expect(scopedChartCss('.a { color: red } /* open')).toBe(null);
+  expect(scopedChartCss('.a { content: "x } y" }')).toBe(null);
+  // normal CSS, comments and plain strings are kept
+  expect(
+    scopedChartCss('/* c */ .a { font-family: "Inter", \'Arial\'; }'),
+  ).toBe(' .a { font-family: "Inter", \'Arial\'; }');
 });
 
 test('style template rules are prefixed with the chart class', () => {

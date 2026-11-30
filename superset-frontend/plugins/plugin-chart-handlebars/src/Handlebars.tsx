@@ -21,15 +21,26 @@ import { createRef } from 'react';
 import { HandlebarsViewer } from './components/Handlebars/HandlebarsViewer';
 import { HandlebarsProps, HandlebarsStylesProps } from './types';
 
+// a quoted string with nothing the CSS parser could read as structure
+const PLAIN_STRING = /"[^"{};\\\n]*"|'[^'{};\\\n]*'/g;
+
 /**
- * The chart's own CSS (style template), safe to scope: null when its braces
- * would close the chart scope early (`} body {...}` reaching the whole page),
- * so such CSS is dropped instead of applied. @import is removed.
+ * The chart's own CSS (style template), safe to scope, or null (CSS dropped)
+ * when it could close the chart scope early and reach the whole page
+ * (`} body {...}`). Fails closed: comments are removed first (an unclosed
+ * one rejects), quoted strings may not hold braces, `;`, `\` or newlines,
+ * any other quote or a backslash rejects, then braces must balance without
+ * going below zero. What is checked is exactly what is returned. @import is
+ * removed.
  */
 export const scopedChartCss = (css: string): string | null => {
-  const cleaned = css.replace(/@import[^;]*;?/gi, '');
+  let cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  if (cleaned.includes('/*') || cleaned.includes('\\')) return null;
+  cleaned = cleaned.replace(/@import[^;{}]*;?/gi, '');
+  const structure = cleaned.replace(PLAIN_STRING, '""');
+  if (/["'][^"']|[^"']["']/.test(structure.replace(/""/g, ''))) return null;
   let depth = 0;
-  for (const char of cleaned) {
+  for (const char of structure) {
     if (char === '{') depth += 1;
     if (char === '}') depth -= 1;
     if (depth < 0) return null;

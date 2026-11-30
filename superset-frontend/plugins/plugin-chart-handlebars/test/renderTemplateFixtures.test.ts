@@ -25,11 +25,15 @@ import { readFileSync } from 'fs';
 import Handlebars from 'handlebars';
 import '../src/components/Handlebars/HandlebarsViewer';
 import { renderTemplate } from '../src/components/Handlebars/renderTemplate';
+import { scopedChartCss } from '../src/Handlebars';
 
 const path = process.env.HANDLEBARS_FIXTURES;
-const fixtures: { id: number; template: string; data: any[] | null }[] = path
-  ? JSON.parse(readFileSync(path, 'utf8'))
-  : [];
+const fixtures: {
+  id: number;
+  template: string;
+  style?: string;
+  data: any[] | null;
+}[] = path ? JSON.parse(readFileSync(path, 'utf8')) : [];
 
 (path ? describe : describe.skip)('real Handlebars charts', () => {
   test.each(fixtures.map(f => [f.id, f] as const))(
@@ -38,6 +42,10 @@ const fixtures: { id: number; template: string; data: any[] | null }[] = path
       const context = { data: f.data || [] };
       const expected = Handlebars.compile(f.template)(context);
       expect(renderTemplate(Handlebars, f.template, context)).toBe(expected);
+      // the chart's CSS is kept, not dropped by the scope check
+      if (f.style) {
+        expect(scopedChartCss(f.style)).not.toBeNull();
+      }
     },
   );
 });
