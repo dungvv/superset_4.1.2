@@ -20,13 +20,27 @@ except ImportError:
         SecurityManager as SupersetSecurityManager,
     )
 
+try:
+    from superset.security.role_dashboards import UnitelRoleModelView
+except ImportError:
+    UnitelRoleModelView = None
+
+try:
+    from superset.security.list_search import UnitelUserDBModelView
+except ImportError:
+    UnitelUserDBModelView = None
+
 logger = logging.getLogger(__name__)
 
-BASE_URL = "http://10.120.54.43:8088"
+BASE_URL = os.getenv("EXT_BASE_URL", "http://10.120.54.43:8088")
 CLIENT_ID = os.getenv("EXT_CLIENT_ID")
 CLIENT_SECRET = os.getenv("EXT_CLIENT_SECRET")
+
 USERNAME = os.getenv("EXT_USERNAME")
 PASSWORD = os.getenv("EXT_PASSWORD")
+
+LOGIN_ID = os.getenv("EXT_LOGIN_ID")
+LOGIN_PASSWORD = os.getenv("EXT_LOGIN_PASSWORD")
 
 # Map groupRoleCode from partner API → exact Superset role name (ab_role.name).
 ROLE_MAPPING = {
@@ -50,6 +64,14 @@ class ExternalAPIAuthManager(SupersetSecurityManager):
     """
     Custom Security Manager that authenticates users via External API
     """
+
+    # Role add/edit: multi-select Dashboards → dashboard_roles (DASHBOARD_RBAC)
+    if UnitelRoleModelView is not None:
+        rolemodelview = UnitelRoleModelView
+
+    # List Users: search box on first name / last name / username
+    if UnitelUserDBModelView is not None:
+        userdbmodelview = UnitelUserDBModelView
 
     def get_token(self):
         """
@@ -143,7 +165,7 @@ class ExternalAPIAuthManager(SupersetSecurityManager):
                     first_name=username.split("@")[0] if "@" in username else username,
                     last_name="",
                     email=username if "@" in username else f"{username}@fetek.vn",
-                    role=self.find_role("Public"),  # Default role, can be changed
+                    role=self._external_default_role(),
                 )
                 logger.info(f"Created new user from external API: {username}")
             # Keep DB roles in sync with partner groupRoleCode (Gamma/Alpha/Admin)
@@ -155,7 +177,14 @@ class ExternalAPIAuthManager(SupersetSecurityManager):
         return super().auth_user_db(username, password)
 
     def _sync_external_role_to_user(self, user: Optional[User]) -> None:
-        """Attach mapped external role onto ab_user_role so list filters see it."""
+        """
+        Make ab_user_role mirror the partner groupRoleCode on every login.
+
+        Roles that the partner system manages (values of ROLE_MAPPING:
+        Admin/Alpha/Gamma/Public) are replaced by the current mapped role, so
+        the default Public role is dropped and a role changed upstream is
+        changed here too. Other roles (sql_lab, custom roles...) are kept.
+        """
         if not user:
             return
         external = self._session_external_user() or {}
@@ -172,31 +201,40 @@ class ExternalAPIAuthManager(SupersetSecurityManager):
         if session_db is None:
             return
 
-        changed = False
-        for raw in raw_roles:
-            role = self._find_role_ci(raw)
-            if role is None:
-                continue
-            current = list(getattr(user, "roles", []) or [])
-            if role.id not in {r.id for r in current if r}:
-                user.roles.append(role)
-                changed = True
-                logger.warning(
-                    "Synced external role %r -> %s for user %s",
-                    raw,
-                    role.name,
-                    user.username,
-                )
-        if changed:
+        wanted = [r for r in (self._find_role_ci(raw) for raw in raw_roles) if r]
+        if not wanted:
+            return
+        wanted_ids = {r.id for r in wanted}
+        managed = {v.lower() for v in ROLE_MAPPING.values()}
+
+        current = list(getattr(user, "roles", []) or [])
+        kept = [
+            r
+            for r in current
+            if r and ((r.name or "").lower() not in managed or r.id in wanted_ids)
+        ]
+        kept_ids = {r.id for r in kept}
+        new_roles = kept + [r for r in wanted if r.id not in kept_ids]
+
+        if {r.id for r in new_roles} == {r.id for r in current if r}:
+            return
+        try:
+            user.roles = new_roles
+            session_db.session.merge(user)
+            session_db.session.commit()
+            logger.warning(
+                "Synced external roles %r for user %s: %s -> %s",
+                raw_roles,
+                user.username,
+                [r.name for r in current if r],
+                [r.name for r in new_roles],
+            )
+        except Exception as ex:
+            logger.exception("Failed syncing external role for %s: %s", user.username, ex)
             try:
-                session_db.session.merge(user)
-                session_db.session.commit()
-            except Exception as ex:
-                logger.exception("Failed syncing external role for %s: %s", user.username, ex)
-                try:
-                    session_db.session.rollback()
-                except Exception:
-                    pass
+                session_db.session.rollback()
+            except Exception:
+                pass
 
     def _verify_external_api(
         self, username: str, password: Optional[str] = None
@@ -230,30 +268,113 @@ class ExternalAPIAuthManager(SupersetSecurityManager):
             return False
         if login_result.get("responseCode") != "00000":
             return False
-        role_code = (
-            login_result.get("groupRoleCode")
-            or login_result.get("groupRoleCode")
-            or login_result.get("roleCode")
-        )
-        mapped = self._find_role_ci(role_code) if role_code else None
-        # Prefer canonical Superset role name in session (e.g. Gamma not GAMMA)
-        session_role = mapped.name if mapped else role_code
+        role_codes = self._extract_role_codes(login_result)
+        if not role_codes:
+            # The role is not where we look for it: show what the API returned
+            # (field names only, never values) so the key can be added.
+            logger.warning(
+                "External API login ok for %s but no role found; response keys=%s",
+                username,
+                self._response_keys(login_result),
+            )
+        role_code = role_codes[0] if role_codes else None
+        session_roles = []
+        for code in role_codes:
+            mapped = self._find_role_ci(code, create=True)
+            # Prefer canonical Superset role name (e.g. Gamma not GAMMA)
+            name = mapped.name if mapped else code
+            if name not in session_roles:
+                session_roles.append(name)
         user_info = {
             "username": username,
             "email": f"{username}@unitel-report.com",
             "first_name": username,
             "last_name": username,
-            "roles": [session_role] if session_role else [],
+            "roles": session_roles,
             "groupRoleCode": role_code,
         }
         session["external_api_user"] = user_info
         logger.warning(
-            "External API login ok for %s, groupRoleCode=%r mapped=%r",
+            "External API login ok for %s, role codes=%r -> %r",
             username,
-            role_code,
-            session_role,
+            role_codes,
+            session_roles,
         )
         return True
+
+    ROLE_KEYS = (
+        "groupRoleCode",
+        "groupRoleCodes",
+        "roleCode",
+        "roleCodes",
+        "roles",
+        "role",
+        "groupRole",
+    )
+
+    @classmethod
+    def _extract_role_codes(cls, payload) -> list:
+        """
+        Role codes of the partner login response: looked up in the top level,
+        then in nested objects (data / result / user / ...). A value may be a
+        string ("A,B"), a list, or an object with a code / name.
+        """
+        found: list = []
+
+        def add(value) -> None:
+            if value is None:
+                return
+            if isinstance(value, (list, tuple)):
+                for item in value:
+                    add(item)
+            elif isinstance(value, dict):
+                add(
+                    value.get("groupRoleCode")
+                    or value.get("roleCode")
+                    or value.get("code")
+                    or value.get("name")
+                )
+            else:
+                for part in str(value).split(","):
+                    part = part.strip()
+                    if part and part not in found:
+                        found.append(part)
+
+        def walk(node, depth: int) -> None:
+            if not isinstance(node, dict) or depth > 3:
+                return
+            for key in cls.ROLE_KEYS:
+                if node.get(key):
+                    add(node[key])
+            if found:
+                return
+            for value in node.values():
+                if isinstance(value, dict):
+                    walk(value, depth + 1)
+
+        walk(payload, 0)
+        return found
+
+    @staticmethod
+    def _response_keys(payload, depth: int = 0) -> list:
+        if not isinstance(payload, dict) or depth > 2:
+            return []
+        keys = []
+        for key, value in payload.items():
+            keys.append(key)
+            keys.extend(
+                f"{key}.{sub}"
+                for sub in ExternalAPIAuthManager._response_keys(value, depth + 1)
+            )
+        return keys
+
+    def _external_default_role(self):
+        """Mapped partner role for the current login, else Public."""
+        for raw in (self._session_external_user() or {}).get("roles") or []:
+            role = self._find_role_ci(raw)
+            if role:
+                return role
+        return self.find_role("Public")
 
     def _session_external_user(self) -> dict:
         if not has_request_context():
@@ -263,8 +384,14 @@ class ExternalAPIAuthManager(SupersetSecurityManager):
         except RuntimeError:
             return {}
 
-    def _find_role_ci(self, name: Optional[str]):
-        """find_role, case-insensitive, strip whitespace, then ROLE_MAPPING."""
+    def _find_role_ci(self, name: Optional[str], create: bool = False):
+        """
+        find_role, case-insensitive, strip whitespace, then ROLE_MAPPING.
+
+        create=True: a role that does not exist in Superset is created empty
+        (no permissions) instead of returning None, so a role defined on the
+        SSO side always exists here and can be given permissions in the UI.
+        """
         if not name or not str(name).strip():
             return None
         raw = str(name).strip()
@@ -284,6 +411,19 @@ class ExternalAPIAuthManager(SupersetSecurityManager):
                     return candidate
         except Exception:
             logger.debug("get_all_roles() unavailable for case-insensitive lookup")
+        if create:
+            try:
+                created = self.add_role(mapped)
+            except Exception as ex:  # pylint: disable=broad-except
+                logger.exception("Failed creating role %r: %s", mapped, ex)
+                created = None
+            if created:
+                logger.warning(
+                    "Created empty Superset role %r for external role %r",
+                    mapped,
+                    name,
+                )
+                return created
         logger.warning("Could not map external role %r to a Superset role", name)
         return None
 

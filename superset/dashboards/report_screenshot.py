@@ -173,8 +173,10 @@ def capture_dashboard_charts(
         context = browser.new_context(
             bypass_csp=True,
             viewport={"width": window[0], "height": window[1]},
-            device_scale_factor=current_app.config["WEBDRIVER_WINDOW"].get(
-                "pixel_density", 1
+            # Charts are placed at a fixed width in inches, so a higher scale
+            # factor only adds DPI: 2 keeps chart text crisp when printed.
+            device_scale_factor=current_app.config.get(
+                "WORD_EXPORT_PIXEL_DENSITY", 2
             ),
         )
         context.set_default_timeout(

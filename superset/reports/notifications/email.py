@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+import re
 import textwrap
 import io
 import zipfile
@@ -227,7 +228,9 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
         if self._content.screenshots:
             for idx, screenshot in enumerate(self._content.screenshots):
                 image_name = __("%(name)s_%(idx)s.png", name=self._name, idx=idx + 1)
-                images[image_name] = screenshot
+                # the name doubles as the inline Content-ID: spaces and accented
+                # characters in report names break the cid: reference
+                images[re.sub(r"[^a-zA-Z0-9_.-]", "_", image_name)] = screenshot
 
         # Strip any malicious HTML from the description
         # pylint: disable=no-member

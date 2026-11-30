@@ -36,6 +36,7 @@ x-superset-volumes: &superset-volumes
   - ./docker:/app/docker
   - ./superset/static/assets:/app/superset/static/assets
   - ./TMPL_RP.docx:/app/templates/TMPL_RP.docx:ro
+  - ./TMPL_RP_DAY.docx:/app/templates/TMPL_RP_DAY.docx:ro
   - superset_home:/app/superset_home
   - ./superset/charts/schemas.py:/app/superset/charts/schemas.py
   - ./superset/charts/post_processing.py:/app/superset/charts/post_processing.py
@@ -46,6 +47,10 @@ x-superset-volumes: &superset-volumes
   - ./superset/models/helpers.py:/app/superset/models/helpers.py
   - ./superset/dashboards/api.py:/app/superset/dashboards/api.py
   - ./superset/dashboards/word_export.py:/app/superset/dashboards/word_export.py
+  - ./superset/dashboards/report_context.py:/app/superset/dashboards/report_context.py
+  - ./superset/dashboards/report_screenshot.py:/app/superset/dashboards/report_screenshot.py
+  - ./superset/tasks/report_export.py:/app/superset/tasks/report_export.py
+  - ./superset/utils/pdf.py:/app/superset/utils/pdf.py
   - ./superset/utils/excel.py:/app/superset/utils/excel.py
   - ./superset/utils/csv.py:/app/superset/utils/csv.py
   - ./superset/utils/filename_utils.py:/app/superset/utils/filename_utils.py

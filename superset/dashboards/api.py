@@ -1834,7 +1834,7 @@ class DashboardRestApi(BaseSupersetModelRestApi):
                 "WORD_EXPORT_TEMPLATE_DASHBOARDS",
                 (),
             )
-            time_grain = str(data.get("time_grain", ""))
+            time_grain = str(data.get("time_grain", "")).strip().lower()
             template_by_grain = current_app.config.get(
                 "WORD_EXPORT_TEMPLATE_BY_TIME_GRAIN",
                 {},
@@ -2000,6 +2000,7 @@ class DashboardRestApi(BaseSupersetModelRestApi):
             export_format=export_format,
             template_context=template_context,
             username=get_current_user(),
+            time_grain=time_grain,
         )
 
         return self.response(

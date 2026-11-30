@@ -51,25 +51,36 @@ def _run_soffice(tmp: str, convert_to: str, source: Path) -> Path:
     # A private profile per call: soffice refuses to start a second
     # instance on a shared profile, so concurrent workers would collide.
     profile = Path(tmp, "profile").as_uri()
-    result = subprocess.run(  # noqa: S603
-        [
-            soffice,
-            f"-env:UserInstallation={profile}",
-            "--headless",
-            "--norestore",
-            "--convert-to",
-            convert_to,
-            "--outdir",
-            tmp,
-            str(source),
-        ],
-        capture_output=True,
-        timeout=current_app.config.get("WORD_EXPORT_SOFFICE_TIMEOUT", 600),
-        check=False,
-    )
+    timeout = current_app.config.get("WORD_EXPORT_PDF_TIMEOUT", 180)
+    try:
+        result = subprocess.run(  # noqa: S603
+            [
+                soffice,
+                f"-env:UserInstallation={profile}",
+                "--headless",
+                "--norestore",
+                "--convert-to",
+                convert_to,
+                "--outdir",
+                tmp,
+                str(source),
+            ],
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except FileNotFoundError as ex:
+        raise ReportSchedulePdfFailedError(
+            f"LibreOffice binary {soffice!r} not found; install libreoffice-writer "
+            "or set WORD_EXPORT_SOFFICE_BINARY"
+        ) from ex
+    except subprocess.TimeoutExpired as ex:
+        raise ReportSchedulePdfFailedError(
+            f"LibreOffice timed out after {timeout}s converting {source.name}"
+        ) from ex
     target = source.with_suffix("." + convert_to.split(":", 1)[0])
     if result.returncode != 0 or not target.exists():
-        raise RuntimeError(
+        raise ReportSchedulePdfFailedError(
             f"{soffice} failed converting {source.name} to {target.suffix} "
             f"(exit {result.returncode}): "
             f"{result.stderr.decode(errors='replace')[-500:]}"
@@ -470,59 +481,3 @@ def build_pdf_from_screenshots(
         ) from ex
 
     return new_pdf.read()
-
-
-def convert_docx_to_pdf(docx_bytes: bytes, timeout: int | None = None) -> bytes:
-    """Convert a .docx to PDF via LibreOffice, preserving text/tables/layout.
-
-    Unlike build_pdf_from_screenshots (images only), this keeps the Word
-    template intact, so the PDF matches the .docx the user would download.
-    """
-    binary = current_app.config.get("WORD_EXPORT_SOFFICE_BINARY", "soffice")
-    timeout = timeout or current_app.config.get("WORD_EXPORT_PDF_TIMEOUT", 180)
-
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_path = Path(tmp_dir)
-        source = tmp_path / "report.docx"
-        source.write_bytes(docx_bytes)
-
-        # soffice needs a writable profile; a per-call one keeps concurrent
-        # conversions from corrupting a shared default profile or hanging.
-        profile_dir = tmp_path / "profile"
-        command = [
-            binary,
-            f"-env:UserInstallation=file://{profile_dir}",
-            "--headless",
-            "--norestore",
-            "--convert-to",
-            "pdf",
-            "--outdir",
-            str(tmp_path),
-            str(source),
-        ]
-
-        try:
-            result = subprocess.run(  # noqa: S603
-                command,
-                capture_output=True,
-                timeout=timeout,
-                check=False,
-            )
-        except FileNotFoundError as ex:
-            raise ReportSchedulePdfFailedError(
-                f"LibreOffice binary {binary!r} not found; install libreoffice-writer "
-                "or set WORD_EXPORT_SOFFICE_BINARY"
-            ) from ex
-        except subprocess.TimeoutExpired as ex:
-            raise ReportSchedulePdfFailedError(
-                f"LibreOffice timed out after {timeout}s converting docx to pdf"
-            ) from ex
-
-        output = source.with_suffix(".pdf")
-        if not output.exists():
-            raise ReportSchedulePdfFailedError(
-                "LibreOffice did not produce a PDF "
-                f"(exit {result.returncode}): {result.stderr.decode(errors='replace')}"
-            )
-
-        return output.read_bytes()

@@ -1,0 +1,12 @@
+FROM unitel/superset-chrome:latest
+USER root
+
+
+# Cài đặt gói hỗ trợ emoji và tiếng Lào cho chrome
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    fonts-noto-core \
+    fonts-noto-color-emoji \
+    fonts-lao \
+    fontconfig \
+    && rm -rf /var/lib/apt/lists/* \
+    && fc-cache -fv

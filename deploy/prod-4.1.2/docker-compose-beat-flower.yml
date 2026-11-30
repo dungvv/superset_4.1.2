@@ -1,0 +1,73 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#unitel/superset-chrome:latest
+x-superset-image: &superset-image unitel/superset-chrome:latest
+
+version: "3.7"
+services:
+  superset-worker-beat:
+    image: *superset-image
+    container_name: superset_worker_beat
+    command: ["/app/docker/docker-bootstrap.sh", "beat"]
+    env_file: .env
+    environment:
+      - SUPERSET_CONFIG_PATH=/app/superset_config.py
+      - WEBDRIVER_TYPE= chrome
+      - SCREENSHOT_SELENIUM_WEBDRIVER= chrome
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    networks:
+      - superset-net  
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    volumes: 
+      - ./superset/charts/data/api.py:/app/superset/charts/data/api.py
+      - ./superset/common/query_context_processor.py:/app/superset/common/query_context_processor.py
+      - ./superset/utils/excel.py:/app/superset/utils/excel.py
+      - ./superset_config.py:/app/superset_config.py
+
+  superset-worker-flower:
+    image: *superset-image
+    container_name: superset_worker_flower
+    command: ["/app/docker/docker-bootstrap.sh", "flower"]
+    env_file: .env
+    environment:
+      - SUPERSET_CONFIG_PATH=/app/superset_config.py
+      - WEBDRIVER_TYPE= chrome
+      - SCREENSHOT_SELENIUM_WEBDRIVER= chrome
+    ports:
+      - 8081:5555
+    networks:
+      - superset-net  
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    volumes: 
+      - ./superset/charts/data/api.py:/app/superset/charts/data/api.py
+      - ./superset/common/query_context_processor.py:/app/superset/common/query_context_processor.py
+      - ./superset/utils/excel.py:/app/superset/utils/excel.py
+      - ./superset_config.py:/app/superset_config.py
+
+volumes:
+  superset_home:
+    external: false
+
+networks:
+  superset-net:
+    external: true
+    name: superset_net    

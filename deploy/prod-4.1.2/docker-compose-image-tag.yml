@@ -1,0 +1,101 @@
+x-superset-image: &superset-image unitel/superset-chrome:latest
+
+services:
+  superset:
+    image: *superset-image
+    container_name: superset_app
+    command: ["/app/docker/docker-bootstrap.sh", "app-gunicorn"]
+    #command: ["gunicorn", "--bind", "0.0.0.0:8088", "--workers", "8", "--worker-class", "gthread", "--threads", "10", "--timeout", "600", "--keep-alive", "2", "superset.app:create_app()"]
+
+    env_file: .env
+    environment:
+      # - SUPERSET_WEBSERVER_WORKERS=16        # số worker
+      # - SUPERSET_WEBSERVER_THREADS=4         # số thread mỗi worker
+      # - SUPERSET_WEBSERVER_TIMEOUT=600       # timeout request
+      - SERVER_WORKER_AMOUNT=8
+      - SERVER_THREADS_AMOUNT=10
+      - GUNICORN_TIMEOUT=600
+      - GUNICORN_KEEPALIVE=2
+      - SUPERSET_CONFIG_PATH=/app/superset_config.py  #modified 23/10
+      - WEBDRIVER_TYPE= chrome
+      - SCREENSHOT_SELENIUM_WEBDRIVER= chrome
+    networks:
+      - superset-net
+    restart: unless-stopped
+
+    ports:
+      - 80:8088
+    volumes: 
+      - ./superset_config.py:/app/superset_config.py
+      - ./superset/charts/data/api.py:/app/superset/charts/data/api.py
+      - ./superset/common/query_context_processor.py:/app/superset/common/query_context_processor.py
+      - ./superset/utils/excel.py:/app/superset/utils/excel.py
+  
+
+  # superset-init:
+  #   image: *superset-image
+  #   container_name: superset_init 
+  #   command: ["/app/docker/docker-init.sh"]
+  #   env_file: .env
+  #   networks:
+  #     - superset-net
+  #   volumes: 
+  #     - ./superset:/app/superset
+  #     - ./superset_config.py:/app/superset_config.py
+  #   healthcheck:
+  #     disable: true
+  superset-daily-restart:
+    image: alpine:3.20
+    container_name: superset_daily_restart
+    environment:
+      - TZ=Asia/Bangkok
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: >
+      sh -ce '
+        apk add --no-cache curl dcron tzdata &&
+        echo "15 6 * * * /usr/bin/curl --fail --silent --show-error --unix-socket /var/run/docker.sock -X POST http://localhost/containers/superset_app/restart" > /etc/crontabs/root &&
+        crond -f -l 8
+      '
+    restart: unless-stopped
+    networks:
+      - superset-net
+    
+
+  superset-worker:
+    image: *superset-image
+    deploy:
+      mode: replicated
+      replicas: 3
+    command: ["/app/docker/docker-bootstrap.sh", "worker"]
+    env_file: .env
+    environment:
+      - SUPERSET_CONFIG_PATH=/app/superset_config.py   # modified 23/10
+      - WEBDRIVER_TYPE= chrome
+      - SCREENSHOT_SELENIUM_WEBDRIVER= chrome
+    networks:
+      - superset-net
+    restart: unless-stopped
+    shm_size: '4gb' 
+    volumes: 
+      - ./superset_config.py:/app/superset_config.py
+      - ./superset/charts/data/api.py:/app/superset/charts/data/api.py
+      - ./superset/common/query_context_processor.py:/app/superset/common/query_context_processor.py
+      - ./superset/utils/excel.py:/app/superset/utils/excel.py
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "celery -A superset.tasks.celery_app:app inspect ping -d celery@$$HOSTNAME",
+        ]
+
+# volumes:
+#   superset_home:
+#     external: false
+
+networks:
+  superset-net:
+    name: superset_net    

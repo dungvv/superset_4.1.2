@@ -1,0 +1,182 @@
+{
+  "supersetUrl": "http://10.120.138.56",
+  "guestTokenProxyUrl": "http://localhost:8001",
+  "rotationInterval": 30,
+  "charts": [
+    {
+      "id": 1527,
+      "title": "1. Tỷ lệ giao dịch thành công Umoney",
+      "url": "/explore/?slice_id=1527&standalone=true"
+    },
+    {
+      "id": 1764,
+      "title": "2. Mức độ khả dụng hệ thống Umoney",
+      "url": "/explore/?slice_id=1764&standalone=true"
+    },
+    {
+      "id": 1770,
+      "title": "3. Top 5 mã lỗi hệ thống",
+      "url": "/explore/?slice_id=1770&standalone=true"
+    },
+    {
+      "id": 1528,
+      "title": "1. Tỷ lệ giao dịch thành công Đăng nhập",
+      "url": "/explore/?slice_id=1528&standalone=true"
+    },
+    {
+      "id": 1559,
+      "title": "1.2. Thời gian xử lý Đăng nhập",
+      "url": "/explore/?slice_id=1559&standalone=true"
+    },
+    {
+      "id": 1529,
+      "title": "2. Tỷ lệ giao dịch thành công VPG",
+      "url": "/explore/?slice_id=1529&standalone=true"
+    },
+    {
+      "id": 1560,
+      "title": "2.1. Thời gian xử lý giao dịch VPG",
+      "url": "/explore/?slice_id=1560&standalone=true"
+    },
+    {
+      "id": 1530,
+      "title": "3. Tỷ lệ giao dịch thành công W2BLAPNET",
+      "url": "/explore/?slice_id=1530&standalone=true"
+    },
+    {
+      "id": 1561,
+      "title": "3.1. Thời gian xử lý giao dịch W2BLAPNET",
+      "url": "/explore/?slice_id=1561&standalone=true"
+    },
+    {
+      "id": 1531,
+      "title": "4. Tỷ lệ giao dịch thành công B2WLAPNET",
+      "url": "/explore/?slice_id=1531&standalone=true"
+    },
+    {
+      "id": 1562,
+      "title": "4.1. Thời gian xử lý giao dịch B2WLAPNET",
+      "url": "/explore/?slice_id=1562&standalone=true"
+    },
+    {
+      "id": 1532,
+      "title": "5. Tỷ lệ giao dịch thành công Topup_Unitel",
+      "url": "/explore/?slice_id=1532&standalone=true"
+    },
+    {
+      "id": 1563,
+      "title": "5.1. Thời gian xử lý giao dịch Topup_Unitel",
+      "url": "/explore/?slice_id=1563&standalone=true"
+    },
+    {
+      "id": 1533,
+      "title": "6. Tỷ lệ giao dịch thành công Data_Shop",
+      "url": "/explore/?slice_id=1533&standalone=true"
+    },
+    {
+      "id": 1564,
+      "title": "6.1. Thời gian xử lý giao dịch Data_Shop",
+      "url": "/explore/?slice_id=1564&standalone=true"
+    },
+    {
+      "id": 1534,
+      "title": "7. Tỷ lệ giao dịch thành công Transfer_P2P",
+      "url": "/explore/?slice_id=1534&standalone=true"
+    },
+    {
+      "id": 1565,
+      "title": "7.1. Thời gian xử lý giao dịch Transfer_P2P",
+      "url": "/explore/?slice_id=1565&standalone=true"
+    },
+    {
+      "id": 1535,
+      "title": "8. Tỷ lệ giao dịch thành công Data_UM",
+      "url": "/explore/?slice_id=1535&standalone=true"
+    },
+    {
+      "id": 1566,
+      "title": "8.1. Thời gian xử lý giao dịch Data_UM",
+      "url": "/explore/?slice_id=1566&standalone=true"
+    },
+    {
+      "id": 1536,
+      "title": "9. Tỷ lệ giao dịch thành công EDL_Payment",
+      "url": "/explore/?slice_id=1536&standalone=true"
+    },
+    {
+      "id": 1567,
+      "title": "9.1. Thời gian xử lý giao dịch EDL_Payment",
+      "url": "/explore/?slice_id=1567&standalone=true"
+    },
+    {
+      "id": 1537,
+      "title": "10. Tỷ lệ GD thành công Internet Payment",
+      "url": "/explore/?slice_id=1537&standalone=true"
+    },
+    {
+      "id": 1568,
+      "title": "10.1. Thời gian xử lý GD Internet Payment",
+      "url": "/explore/?slice_id=1568&standalone=true"
+    },
+    {
+      "id": 1538,
+      "title": "1. Tỷ lệ kết nối thành công Tổng đài Umoney",
+      "url": "/explore/?slice_id=1538&standalone=true"
+    },
+    {
+      "id": 1539,
+      "title": "2. Tỷ lệ hài lòng (CES) kênh Tổng đài Umoney",
+      "url": "/explore/?slice_id=1539&standalone=true"
+    },
+    {
+      "id": 1540,
+      "title": "3. Tỷ lệ CG rớt Umoney được gọi lại trong 30'",
+      "url": "/explore/?slice_id=1540&standalone=true"
+    },
+    {
+      "id": 1541,
+      "title": "4. Tiến độ xử lý PAKN Umoney trong hạn BO",
+      "url": "/explore/?slice_id=1541&standalone=true"
+    },
+    {
+      "id": 1552,
+      "title": "1. Thời gian trả lời trung bình (giây)",
+      "url": "/explore/?slice_id=1552&standalone=true"
+    },
+    {
+      "id": 1553,
+      "title": "2. Thời gian chờ trung bình để gặp ĐTV (giây)",
+      "url": "/explore/?slice_id=1553&standalone=true"
+    },
+    {
+      "id": 1555,
+      "title": "3. Tỷ lệ CG xử lý thành công tại bàn ĐTV",
+      "url": "/explore/?slice_id=1555&standalone=true"
+    },
+    {
+      "id": 1570,
+      "title": "5. Tỷ lệ phản hồi trong hạn chung Kênh Digital",
+      "url": "/explore/?slice_id=1570&standalone=true"
+    },
+    {
+      "id": 1572,
+      "title": "5.1. Tiến độ phản hồi trong hạn Kênh Fanpage",
+      "url": "/explore/?slice_id=1572&standalone=true"
+    },
+    {
+      "id": 1571,
+      "title": "5.2. Tiến độ phản hồi trong hạn Kênh Chat",
+      "url": "/explore/?slice_id=1571&standalone=true"
+    },
+    {
+      "id": 1556,
+      "title": "6. Tỷ lệ xử lý tại chỗ BO",
+      "url": "/explore/?slice_id=1556&standalone=true"
+    },
+    {
+      "id": 1557,
+      "title": "7. Tỷ lệ hài lòng BO",
+      "url": "/explore/?slice_id=1557&standalone=true"
+    }
+  ]
+}

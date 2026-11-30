@@ -70,6 +70,7 @@ def generate_dashboard_report(  # pylint: disable=too-many-locals
     export_format: str = "docx",
     template_context: Optional[dict[str, Any]] = None,
     username: Optional[str] = None,
+    time_grain: str = "",
 ) -> None:
     # pylint: disable=import-outside-toplevel
     from superset.dashboards.report_context import build_kpi_export_counts
@@ -112,7 +113,6 @@ def generate_dashboard_report(  # pylint: disable=too-many-locals
             dashboard.dashboard_title,
             current_app.config.get("WORD_EXPORT_TEMPLATE_DASHBOARDS", ()),
         ):
-            time_grain = (template_context or {}).get("time_grain", "")
             template_by_grain = current_app.config.get(
                 "WORD_EXPORT_TEMPLATE_BY_TIME_GRAIN",
                 {},
@@ -121,7 +121,9 @@ def generate_dashboard_report(  # pylint: disable=too-many-locals
                 "WORD_EXPORT_TEMPLATE_PATH",
                 "TMPL_RP.docx",
             )
-            template_path = template_by_grain.get(time_grain, default_template)
+            template_path = template_by_grain.get(
+                time_grain.strip().lower(), default_template
+            )
             output = build_template_word_document(
                 charts,
                 template_path,

@@ -2813,3 +2813,13 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             return False
 
         return True
+
+
+# Late-bind Role view with Dashboards field. Must stay AFTER class definition and
+# must not pull extensions.db at import time (see role_dashboards lazy imports).
+try:
+    from superset.security.role_dashboards import UnitelRoleModelView
+
+    SupersetSecurityManager.rolemodelview = UnitelRoleModelView
+except Exception:  # pylint: disable=broad-except  # pragma: no cover
+    logger.exception("Failed to bind UnitelRoleModelView")

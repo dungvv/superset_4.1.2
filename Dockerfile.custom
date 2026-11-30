@@ -20,8 +20,25 @@ COPY --chown=superset:superset superset_config.py /app/superset_config.py
 COPY --chown=superset:superset superset_custom_auth.py /app/superset_custom_auth.py
 COPY --chown=superset:superset superset/charts/schemas.py /app/superset/charts/schemas.py
 
+# 4. Xuất báo cáo Word/PDF theo template (API export_report + Celery task)
+COPY --chown=superset:superset superset/dashboards/api.py /app/superset/dashboards/api.py
+COPY --chown=superset:superset superset/dashboards/word_export.py /app/superset/dashboards/word_export.py
+COPY --chown=superset:superset superset/dashboards/report_context.py /app/superset/dashboards/report_context.py
+COPY --chown=superset:superset superset/dashboards/report_screenshot.py /app/superset/dashboards/report_screenshot.py
+COPY --chown=superset:superset superset/tasks/report_export.py /app/superset/tasks/report_export.py
+COPY --chown=superset:superset superset/utils/pdf.py /app/superset/utils/pdf.py
+COPY --chown=superset:superset TMPL_RP.docx TMPL_RP_DAY.docx /app/templates/
+
 # install thư viện word
 RUN pip install --no-cache-dir python-docx
+
+# LibreOffice (docx -> pdf). Liberation Sans có cùng metric với Arial nên
+# không xuống dòng/ngắt trang khác Word; fc-cache để soffice thấy font ngay.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libreoffice-writer-nogui fonts-liberation fonts-dejavu-core \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
 
 # Back lại user mặc định của superset
 USER superset

@@ -1,0 +1,573 @@
+x-superset-image: &superset-image unitel/superset-chrome:update-dungvv_v3
+services:
+  superset:
+    image: *superset-image
+    container_name: superset_app
+    command: [ "/app/docker/docker-bootstrap.sh", "app-gunicorn" ]
+    env_file: .env
+    environment:
+      # - SUPERSET_WEBSERVER_WORKERS=16        # s? worker
+      # - SUPERSET_WEBSERVER_THREADS=4         # s? thread m?i worker
+      # - SUPERSET_WEBSERVER_TIMEOUT=600       # timeout request
+      - SERVER_WORKER_AMOUNT=8
+      - SERVER_THREADS_AMOUNT=10
+      - GUNICORN_TIMEOUT=600
+      - GUNICORN_KEEPALIVE=2
+      - SUPERSET_CONFIG_PATH=/app/superset_config.py #modified 23/10
+      - WEBDRIVER_TYPE= chrome
+      - SCREENSHOT_SELENIUM_WEBDRIVER= chrome
+      - TZ=Asia/Ho_Chi_Minh
+    networks:
+      - superset-net
+    restart: unless-stopped
+    ports:
+      - 80:8088
+    volumes:
+      - ./superset_config.py:/app/superset_config.py
+      - ./superset_custom_auth.py:/app/superset_custom_auth.py
+      - ./superset/charts/post_processing.py:/app/superset/charts/post_processing.py
+      - ./superset/charts/data/api.py:/app/superset/charts/data/api.py
+      - ./superset/common/query_context_processor.py:/app/superset/common/query_context_processor.py
+      - ./superset/utils/excel.py:/app/superset/utils/excel.py
+      - ./superset/reports/notifications/email.py:/app/superset/reports/notifications/email.py
+      - ./superset/utils/csv.py:/app/superset/utils/csv.py
+      - ./superset/static/assets:/app/superset/static/assets
+      - ./superset/reports/notifications/base.py:/app/superset/reports/notifications/base.py
+      - ./superset/commands/report/execute.py:/app/superset/commands/report/execute.py
+      - ./superset/utils/filename_utils.py:/app/superset/utils/filename_utils.py
+      - ./superset/utils/core.py:/app/superset/utils/core.py
+      - ./superset/utils/webdriver.py:/app/superset/utils/webdriver.py
+      - ./superset/dashboards/api.py:/app/superset/dashboards/api.py
+      - ./superset/dashboards/word_export.py:/app/superset/dashboards/word_export.py
+      - ./superset/dashboards/report_context.py:/app/superset/dashboards/report_context.py
+      - ./superset/models/helpers.py:/app/superset/dashboards/helpers.py
+      - ./superset/charts/schemas.py:/app/superset/charts/schemas.py
+      - ./TMPL_RP.docx:/app/templates/TMPL_RP.docx:ro
+      - ./TMPL_RP_DAY.docx:/app/templates/TMPL_RP_DAY.docx:ro
+      - ./TMPL_RP_WEEK.docx:/app/templates/TMPL_RP_WEEK.docx:ro
+      - ./superset/common/query_context.py:/app/superset/common/query_context.py
+      - ./UM_Logo.png:/app/superset/static/assets/images/UM_Logo.png
+      - ./Umoney_Icon_Logo.png:/app/superset/static/assets/images/UM_Icon.png
+      - ./superset/views/base.py:/app/superset/views/base.py
+      - ./superset/daos/dashboard.py:/app/superset/daos/dashboard.py
+      - ./superset/templates/superset/video_wall.html:/app/superset/templates/superset/video_wall.html
+      - ./video_wall_config.json:/app/video_wall_config.json
+      - ./superset/views/core.py:/app/superset/views/core.py
+      - ./superset/security/manager.py:/app/superset/security/manager.py
+      - ./superset/dashboards/filters.py:/app/superset/dashboards/filters.py
+      - ./superset/commands/dashboard/update.py:/app/superset/commands/dashboard/update.py
+      - ./superset/reports/api.py:/app/superset/reports/api.py
+      - ./superset/constants.py:/app/superset/constants.py
+      - ./superset/reports/schemas.py:/app/superset/reports/schemas.py
+      - ./superset/tasks/scheduler.py:/app/superset/tasks/scheduler.py
+      - ./superset/templates/tail_js_custom_extra.html:/app/superset/templates/tail_js_custom_extra.html
+      - ./superset/security/role_dashboards.py:/app/superset/security/role_dashboards.py
+      - ./superset/row_level_security/api.py:/app/superset/row_level_security/api.py
+      - ./superset/commands/security/create.py:/app/superset/commands/security/create.py
+      - ./superset/commands/security/update.py:/app/superset/commands/security/update.py
+      - ./superset/commands/security/exceptions.py:/app/superset/commands/security/exceptions.py
+      - ./superset/commands/security/rls_clause.py:/app/superset/commands/security/rls_clause.py
+      - ./superset/security/list_search.py:/app/superset/security/list_search.py
+      - ./superset/templates/superset/fab_overrides/keyword_list.html:/app/superset/templates/superset/fab_overrides/keyword_list.html
+      - ./superset/templates/superset/fab_overrides/user_edit.html:/app/superset/templates/superset/fab_overrides/user_edit.html
+      - ./superset/commands/report/create.py:/app/superset/commands/report/create.py
+      - ./superset/reports/types.py:/app/superset/reports/types.py
+      - ./superset/utils/pdf.py:/app/superset/utils/pdf.py
+      - ./Inter-SemiBold.ttf:/app/pdf_assets/Inter-SemiBold.ttf:ro
+      - ./Inter-Regular.ttf:/app/pdf_assets/Inter-Regular.ttf:ro
+      - ./superset/models/helpers.py:/app/superset/models/helpers.py
+      - ./superset/upload_file:/app/superset/upload_file
+      - ./superset/views/upload_file.py:/app/superset/views/upload_file.py
+      - ./superset/security/role_upload_file.py:/app/superset/security/role_upload_file.py
+      - ./superset/initialization/__init__.py:/app/superset/initialization/__init__.py
+
+      - ./superset/reports/models.py:/app/superset/reports/models.py
+      - ./superset/reports/notifications/__init__.py:/app/superset/reports/notifications/__init__.py
+      - ./superset/commands/report/alert.py:/app/superset/commands/report/alert.py
+      - ./superset/commands/report/base.py:/app/superset/commands/report/base.py
+      - ./superset/commands/report/update.py:/app/superset/commands/report/update.py
+      - ./superset/commands/report/exceptions.py:/app/superset/commands/report/exceptions.py
+      - ./superset/views/alerts.py:/app/superset/views/alerts.py
+      - ./superset/utils/sms.py:/app/superset/utils/sms.py
+      - ./superset/reports/notifications/sms.py:/app/superset/reports/notifications/sms.py
+
+  superset-daily-restart:
+    image: alpine:3.20
+    container_name: superset_daily_restart
+    environment:
+      - TZ=Asia/Bangkok
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: >
+      sh -ce '
+        apk add --no-cache curl dcron tzdata &&
+        echo "15 6 * * * /usr/bin/curl --fail --silent --show-error --unix-socket /var/run/docker.sock -X POST http://localhost/containers/superset_app/restart" > /etc/crontabs/root &&
+        crond -f -l 8
+      '
+    restart: unless-stopped
+    networks:
+      - superset-net
+
+  superset-worker-sqllab:
+    image: *superset-image
+    deploy:
+      mode: replicated
+      replicas: 1
+    # Command specifies queue: sql_lab
+    command: [ "celery", "--app=superset.tasks.celery_app:app", "worker", "--pool=prefork", "-O", "fair", "-c", "4", "--queues=sql_lab" ]
+    env_file: .env
+    environment:
+      - SUPERSET_CONFIG_PATH=/app/superset_config.py #modified 23/10
+      - WEBDRIVER_TYPE= chrome
+      - SCREENSHOT_SELENIUM_WEBDRIVER= chrome
+      - TZ=Asia/Ho_Chi_Minh
+    networks:
+      - superset-net
+    restart: unless-stopped
+    shm_size: '1gb'
+    volumes:
+      - ./superset_config.py:/app/superset_config.py
+      - ./superset_custom_auth.py:/app/superset_custom_auth.py
+      - ./superset/charts/post_processing.py:/app/superset/charts/post_processing.py
+      - ./superset/charts/data/api.py:/app/superset/charts/data/api.py
+      - ./superset/common/query_context_processor.py:/app/superset/common/query_context_processor.py
+      - ./superset/utils/excel.py:/app/superset/utils/excel.py
+      - ./superset/reports/notifications/email.py:/app/superset/reports/notifications/email.py
+      - ./superset/utils/csv.py:/app/superset/utils/csv.py
+      - ./superset/static/assets:/app/superset/static/assets
+      - ./superset/reports/notifications/base.py:/app/superset/reports/notifications/base.py
+      - ./superset/commands/report/execute.py:/app/superset/commands/report/execute.py
+      - ./superset/utils/filename_utils.py:/app/superset/utils/filename_utils.py
+      - ./superset/utils/core.py:/app/superset/utils/core.py
+      - ./superset/utils/webdriver.py:/app/superset/utils/webdriver.py
+      - ./superset/dashboards/api.py:/app/superset/dashboards/api.py 
+      - ./superset/dashboards/word_export.py:/app/superset/dashboards/word_export.py
+      - ./superset/dashboards/report_context.py:/app/superset/dashboards/report_context.py
+      - ./superset/models/helpers.py:/app/superset/dashboards/helpers.py
+      - ./superset/charts/schemas.py:/app/superset/charts/schemas.py
+      - ./TMPL_RP.docx:/app/templates/TMPL_RP.docx:ro
+      - ./TMPL_RP_DAY.docx:/app/templates/TMPL_RP_DAY.docx:ro
+      - ./TMPL_RP_WEEK.docx:/app/templates/TMPL_RP_WEEK.docx:ro
+      - ./superset/common/query_context.py:/app/superset/common/query_context.py
+      - ./UM_Logo.png:/app/superset/static/assets/images/UM_Logo.png
+      - ./Umoney_Icon_Logo.png:/app/superset/static/assets/images/UM_Icon.png
+      - ./superset/views/base.py:/app/superset/views/base.py
+      - ./superset/daos/dashboard.py:/app/superset/daos/dashboard.py
+      - ./superset/templates/superset/video_wall.html:/app/superset/templates/superset/video_wall.html
+      - ./video_wall_config.json:/app/video_wall_config.json
+      - ./superset/views/core.py:/app/superset/views/core.py
+      - ./superset/security/manager.py:/app/superset/security/manager.py
+      - ./superset/dashboards/filters.py:/app/superset/dashboards/filters.py
+      - ./superset/commands/dashboard/update.py:/app/superset/commands/dashboard/update.py
+      - ./superset/reports/api.py:/app/superset/reports/api.py
+      - ./superset/constants.py:/app/superset/constants.py
+      - ./superset/reports/schemas.py:/app/superset/reports/schemas.py
+      - ./superset/tasks/scheduler.py:/app/superset/tasks/scheduler.py
+      - ./superset/templates/tail_js_custom_extra.html:/app/superset/templates/tail_js_custom_extra.html
+      - ./superset/security/role_dashboards.py:/app/superset/security/role_dashboards.py
+      - ./superset/row_level_security/api.py:/app/superset/row_level_security/api.py
+      - ./superset/commands/security/create.py:/app/superset/commands/security/create.py
+      - ./superset/commands/security/update.py:/app/superset/commands/security/update.py
+      - ./superset/commands/security/exceptions.py:/app/superset/commands/security/exceptions.py
+      - ./superset/commands/security/rls_clause.py:/app/superset/commands/security/rls_clause.py
+      - ./superset/security/list_search.py:/app/superset/security/list_search.py
+      - ./superset/templates/superset/fab_overrides/keyword_list.html:/app/superset/templates/superset/fab_overrides/keyword_list.html
+      - ./superset/templates/superset/fab_overrides/user_edit.html:/app/superset/templates/superset/fab_overrides/user_edit.html
+      - ./superset/commands/report/create.py:/app/superset/commands/report/create.py
+      - ./superset/reports/types.py:/app/superset/reports/types.py
+      - ./superset/utils/pdf.py:/app/superset/utils/pdf.py
+      - ./Inter-SemiBold.ttf:/app/pdf_assets/Inter-SemiBold.ttf:ro
+      - ./Inter-Regular.ttf:/app/pdf_assets/Inter-Regular.ttf:ro
+      - ./superset/models/helpers.py:/app/superset/models/helpers.py
+      - ./superset/upload_file:/app/superset/upload_file
+      - ./superset/views/upload_file.py:/app/superset/views/upload_file.py
+      - ./superset/security/role_upload_file.py:/app/superset/security/role_upload_file.py
+      - ./superset/initialization/__init__.py:/app/superset/initialization/__init__.py
+      
+      - ./superset/reports/models.py:/app/superset/reports/models.py
+      - ./superset/reports/notifications/__init__.py:/app/superset/reports/notifications/__init__.py
+      - ./superset/commands/report/alert.py:/app/superset/commands/report/alert.py
+      - ./superset/commands/report/base.py:/app/superset/commands/report/base.py
+      - ./superset/commands/report/update.py:/app/superset/commands/report/update.py
+      - ./superset/commands/report/exceptions.py:/app/superset/commands/report/exceptions.py
+      - ./superset/views/alerts.py:/app/superset/views/alerts.py
+      - ./superset/utils/sms.py:/app/superset/utils/sms.py
+      - ./superset/reports/notifications/sms.py:/app/superset/reports/notifications/sms.py
+
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    healthcheck:
+      test: [ "CMD-SHELL", "celery -A superset.tasks.celery_app:app inspect ping -d celery@$$HOSTNAME" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  superset-worker-reports:
+    image: *superset-image
+    deploy:
+      mode: replicated
+      replicas: 3
+    # Command specifies queues: reports,default
+    command: [ "celery", "--app=superset.tasks.celery_app:app", "worker", "--pool=prefork", "-O", "fair", "-c", "4", "--queues=reports,default", "--loglevel=INFO" ]
+    env_file: .env
+    environment:
+      - SUPERSET_CONFIG_PATH=/app/superset_config.py #modified 23/10
+      - WEBDRIVER_TYPE= chrome
+      - SCREENSHOT_SELENIUM_WEBDRIVER= chrome
+      - TZ=Asia/Ho_Chi_Minh
+    networks:
+      - superset-net
+    restart: unless-stopped
+    shm_size: '2gb' # Chrome needs more shared memory
+    volumes:
+      - ./superset_config.py:/app/superset_config.py
+      - ./superset_custom_auth.py:/app/superset_custom_auth.py
+      - ./superset/charts/post_processing.py:/app/superset/charts/post_processing.py
+      - ./superset/charts/data/api.py:/app/superset/charts/data/api.py
+      - ./superset/common/query_context_processor.py:/app/superset/common/query_context_processor.py
+      - ./superset/utils/excel.py:/app/superset/utils/excel.py
+      - ./superset/reports/notifications/email.py:/app/superset/reports/notifications/email.py
+      - ./superset/utils/csv.py:/app/superset/utils/csv.py
+      - ./superset/static/assets:/app/superset/static/assets
+      - ./superset/reports/notifications/base.py:/app/superset/reports/notifications/base.py
+      - ./superset/commands/report/execute.py:/app/superset/commands/report/execute.py
+      - ./superset/utils/filename_utils.py:/app/superset/utils/filename_utils.py
+      - ./superset/utils/core.py:/app/superset/utils/core.py
+      - ./superset/utils/webdriver.py:/app/superset/utils/webdriver.py
+      - ./superset/dashboards/api.py:/app/superset/dashboards/api.py
+      - ./superset/dashboards/word_export.py:/app/superset/dashboards/word_export.py
+      - ./superset/dashboards/report_context.py:/app/superset/dashboards/report_context.py
+      - ./superset/models/helpers.py:/app/superset/dashboards/helpers.py
+      - ./superset/charts/schemas.py:/app/superset/charts/schemas.py
+      - ./TMPL_RP.docx:/app/templates/TMPL_RP.docx:ro
+      - ./TMPL_RP_DAY.docx:/app/templates/TMPL_RP_DAY.docx:ro
+      - ./TMPL_RP_WEEK.docx:/app/templates/TMPL_RP_WEEK.docx:ro
+      - ./superset/common/query_context.py:/app/superset/common/query_context.py
+      - ./UM_Logo.png:/app/superset/static/assets/images/UM_Logo.png
+      - ./Umoney_Icon_Logo.png:/app/superset/static/assets/images/UM_Icon.png
+      - ./superset/views/base.py:/app/superset/views/base.py
+      - ./superset/daos/dashboard.py:/app/superset/daos/dashboard.py
+      - ./superset/templates/superset/video_wall.html:/app/superset/templates/superset/video_wall.html
+      - ./video_wall_config.json:/app/video_wall_config.json
+      - ./superset/views/core.py:/app/superset/views/core.py
+      - ./superset/security/manager.py:/app/superset/security/manager.py
+      - ./superset/dashboards/filters.py:/app/superset/dashboards/filters.py
+      - ./superset/commands/dashboard/update.py:/app/superset/commands/dashboard/update.py
+      - ./superset/reports/api.py:/app/superset/reports/api.py
+      - ./superset/constants.py:/app/superset/constants.py
+      - ./superset/reports/schemas.py:/app/superset/reports/schemas.py
+      - ./superset/tasks/scheduler.py:/app/superset/tasks/scheduler.py
+      - ./superset/templates/tail_js_custom_extra.html:/app/superset/templates/tail_js_custom_extra.html
+      - ./superset/security/role_dashboards.py:/app/superset/security/role_dashboards.py
+      - ./superset/row_level_security/api.py:/app/superset/row_level_security/api.py
+      - ./superset/commands/security/create.py:/app/superset/commands/security/create.py
+      - ./superset/commands/security/update.py:/app/superset/commands/security/update.py
+      - ./superset/commands/security/exceptions.py:/app/superset/commands/security/exceptions.py
+      - ./superset/commands/security/rls_clause.py:/app/superset/commands/security/rls_clause.py
+      - ./superset/security/list_search.py:/app/superset/security/list_search.py
+      - ./superset/templates/superset/fab_overrides/keyword_list.html:/app/superset/templates/superset/fab_overrides/keyword_list.html
+      - ./superset/templates/superset/fab_overrides/user_edit.html:/app/superset/templates/superset/fab_overrides/user_edit.html
+      - ./superset/commands/report/create.py:/app/superset/commands/report/create.py
+      - ./superset/reports/types.py:/app/superset/reports/types.py
+      - ./superset/utils/pdf.py:/app/superset/utils/pdf.py
+      - ./Inter-SemiBold.ttf:/app/pdf_assets/Inter-SemiBold.ttf:ro
+      - ./Inter-Regular.ttf:/app/pdf_assets/Inter-Regular.ttf:ro
+      - ./superset/models/helpers.py:/app/superset/models/helpers.py
+      - ./superset/upload_file:/app/superset/upload_file
+      - ./superset/views/upload_file.py:/app/superset/views/upload_file.py
+      - ./superset/security/role_upload_file.py:/app/superset/security/role_upload_file.py
+      - ./superset/initialization/__init__.py:/app/superset/initialization/__init__.py
+
+      - ./superset/reports/models.py:/app/superset/reports/models.py
+      - ./superset/reports/notifications/__init__.py:/app/superset/reports/notifications/__init__.py
+      - ./superset/commands/report/alert.py:/app/superset/commands/report/alert.py
+      - ./superset/commands/report/base.py:/app/superset/commands/report/base.py
+      - ./superset/commands/report/update.py:/app/superset/commands/report/update.py
+      - ./superset/commands/report/exceptions.py:/app/superset/commands/report/exceptions.py
+      - ./superset/views/alerts.py:/app/superset/views/alerts.py
+      - ./superset/utils/sms.py:/app/superset/utils/sms.py
+      - ./superset/reports/notifications/sms.py:/app/superset/reports/notifications/sms.py
+
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    mem_limit: 3g
+    memswap_limit: 3g
+    healthcheck:
+      test: [ "CMD-SHELL", "celery -A superset.tasks.celery_app:app inspect ping -d celery@$$HOSTNAME" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  superset-worker-cache:
+    image: *superset-image
+    deploy:
+      mode: replicated
+      replicas: 1
+    # Command specifies queues: thumbnails,cache
+    command: [ "celery", "--app=superset.tasks.celery_app:app", "worker", "--pool=prefork", "-O", "fair", "-c", "4", "--queues=thumbnails,cache" ]
+    env_file: .env
+    environment:
+      - SUPERSET_CONFIG_PATH=/app/superset_config.py #modified 23/10
+      - WEBDRIVER_TYPE= chrome
+      - SCREENSHOT_SELENIUM_WEBDRIVER= chrome
+      - TZ=Asia/Ho_Chi_Minh
+    networks:
+      - superset-net
+    restart: unless-stopped
+    shm_size: '2gb'
+    volumes:
+      - ./superset_config.py:/app/superset_config.py
+      - ./superset_custom_auth.py:/app/superset_custom_auth.py
+      - ./superset/charts/post_processing.py:/app/superset/charts/post_processing.py
+      - ./superset/charts/data/api.py:/app/superset/charts/data/api.py
+      - ./superset/common/query_context_processor.py:/app/superset/common/query_context_processor.py
+      - ./superset/utils/excel.py:/app/superset/utils/excel.py
+      - ./superset/reports/notifications/email.py:/app/superset/reports/notifications/email.py
+      - ./superset/utils/csv.py:/app/superset/utils/csv.py
+      - ./superset/static/assets:/app/superset/static/assets
+      - ./superset/reports/notifications/base.py:/app/superset/reports/notifications/base.py
+      - ./superset/commands/report/execute.py:/app/superset/commands/report/execute.py
+      - ./superset/utils/filename_utils.py:/app/superset/utils/filename_utils.py
+      - ./superset/utils/core.py:/app/superset/utils/core.py
+      - ./superset/utils/webdriver.py:/app/superset/utils/webdriver.py
+      - ./superset/dashboards/api.py:/app/superset/dashboards/api.py
+      - ./superset/dashboards/word_export.py:/app/superset/dashboards/word_export.py
+      - ./superset/dashboards/report_context.py:/app/superset/dashboards/report_context.py
+      - ./superset/models/helpers.py:/app/superset/dashboards/helpers.py
+      - ./superset/charts/schemas.py:/app/superset/charts/schemas.py
+      - ./TMPL_RP.docx:/app/templates/TMPL_RP.docx:ro
+      - ./TMPL_RP_DAY.docx:/app/templates/TMPL_RP_DAY.docx:ro
+      - ./TMPL_RP_WEEK.docx:/app/templates/TMPL_RP_WEEK.docx:ro
+      - ./superset/common/query_context.py:/app/superset/common/query_context.py
+      - ./UM_Logo.png:/app/superset/static/assets/images/UM_Logo.png
+      - ./Umoney_Icon_Logo.png:/app/superset/static/assets/images/UM_Icon.png
+      - ./superset/views/base.py:/app/superset/views/base.py
+      - ./superset/daos/dashboard.py:/app/superset/daos/dashboard.py
+      - ./superset/templates/superset/video_wall.html:/app/superset/templates/superset/video_wall.html
+      - ./video_wall_config.json:/app/video_wall_config.json
+      - ./superset/views/core.py:/app/superset/views/core.py
+      - ./superset/security/manager.py:/app/superset/security/manager.py
+      - ./superset/dashboards/filters.py:/app/superset/dashboards/filters.py
+      - ./superset/commands/dashboard/update.py:/app/superset/commands/dashboard/update.py
+      - ./superset/reports/api.py:/app/superset/reports/api.py
+      - ./superset/constants.py:/app/superset/constants.py
+      - ./superset/reports/schemas.py:/app/superset/reports/schemas.py
+      - ./superset/tasks/scheduler.py:/app/superset/tasks/scheduler.py
+      - ./superset/templates/tail_js_custom_extra.html:/app/superset/templates/tail_js_custom_extra.html
+      - ./superset/security/role_dashboards.py:/app/superset/security/role_dashboards.py
+      - ./superset/row_level_security/api.py:/app/superset/row_level_security/api.py
+      - ./superset/commands/security/create.py:/app/superset/commands/security/create.py
+      - ./superset/commands/security/update.py:/app/superset/commands/security/update.py
+      - ./superset/commands/security/exceptions.py:/app/superset/commands/security/exceptions.py
+      - ./superset/commands/security/rls_clause.py:/app/superset/commands/security/rls_clause.py
+      - ./superset/security/list_search.py:/app/superset/security/list_search.py
+      - ./superset/templates/superset/fab_overrides/keyword_list.html:/app/superset/templates/superset/fab_overrides/keyword_list.html
+      - ./superset/templates/superset/fab_overrides/user_edit.html:/app/superset/templates/superset/fab_overrides/user_edit.html
+      - ./superset/commands/report/create.py:/app/superset/commands/report/create.py
+      - ./superset/reports/types.py:/app/superset/reports/types.py
+      - ./superset/utils/pdf.py:/app/superset/utils/pdf.py
+      - ./Inter-SemiBold.ttf:/app/pdf_assets/Inter-SemiBold.ttf:ro
+      - ./Inter-Regular.ttf:/app/pdf_assets/Inter-Regular.ttf:ro
+      - ./superset/models/helpers.py:/app/superset/models/helpers.py
+      - ./superset/upload_file:/app/superset/upload_file
+      - ./superset/views/upload_file.py:/app/superset/views/upload_file.py
+      - ./superset/security/role_upload_file.py:/app/superset/security/role_upload_file.py
+      - ./superset/initialization/__init__.py:/app/superset/initialization/__init__.py
+
+      - ./superset/reports/models.py:/app/superset/reports/models.py
+      - ./superset/reports/notifications/__init__.py:/app/superset/reports/notifications/__init__.py
+      - ./superset/commands/report/alert.py:/app/superset/commands/report/alert.py
+      - ./superset/commands/report/base.py:/app/superset/commands/report/base.py
+      - ./superset/commands/report/update.py:/app/superset/commands/report/update.py
+      - ./superset/commands/report/exceptions.py:/app/superset/commands/report/exceptions.py
+      - ./superset/views/alerts.py:/app/superset/views/alerts.py
+      - ./superset/utils/sms.py:/app/superset/utils/sms.py
+      - ./superset/reports/notifications/sms.py:/app/superset/reports/notifications/sms.py
+
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    healthcheck:
+      test: [ "CMD-SHELL", "celery -A superset.tasks.celery_app:app inspect ping -d celery@$$HOSTNAME" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  superset-worker-beat:
+    image: *superset-image
+    container_name: superset_worker_beat
+    command: [ "/app/docker/docker-bootstrap.sh", "beat" ]
+    env_file: .env
+    environment:
+      - SUPERSET_CONFIG_PATH=/app/superset_config.py
+      - WEBDRIVER_TYPE= chrome
+      - SCREENSHOT_SELENIUM_WEBDRIVER= chrome
+      - TZ=Asia/Ho_Chi_Minh
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    networks:
+      - superset-net
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    volumes:
+      - ./superset/charts/data/api.py:/app/superset/charts/data/api.py
+      - ./superset/charts/post_processing.py:/app/superset/charts/post_processing.py
+      - ./superset/common/query_context_processor.py:/app/superset/common/query_context_processor.py
+      - ./superset/utils/excel.py:/app/superset/utils/excel.py
+      - ./superset_config.py:/app/superset_config.py
+      - ./superset_custom_auth.py:/app/superset_custom_auth.py
+      - ./superset/reports/notifications/email.py:/app/superset/reports/notifications/email.py
+      - ./superset/utils/csv.py:/app/superset/utils/csv.py
+      - ./superset/static/assets:/app/superset/static/assets
+      - ./superset/reports/notifications/base.py:/app/superset/reports/notifications/base.py
+      - ./superset/commands/report/execute.py:/app/superset/commands/report/execute.py
+      - ./superset/utils/filename_utils.py:/app/superset/utils/filename_utils.py
+      - ./superset/utils/core.py:/app/superset/utils/core.py
+      - ./superset/utils/webdriver.py:/app/superset/utils/webdriver.py
+      - ./superset/dashboards/api.py:/app/superset/dashboards/api.py
+      - ./superset/dashboards/word_export.py:/app/superset/dashboards/word_export.py
+      - ./superset/dashboards/report_context.py:/app/superset/dashboards/report_context.py
+      - ./superset/models/helpers.py:/app/superset/dashboards/helpers.py
+      - ./superset/charts/schemas.py:/app/superset/charts/schemas.py
+      - ./TMPL_RP.docx:/app/templates/TMPL_RP.docx:ro
+      - ./TMPL_RP_DAY.docx:/app/templates/TMPL_RP_DAY.docx:ro
+      - ./TMPL_RP_WEEK.docx:/app/templates/TMPL_RP_WEEK.docx:ro
+      - ./superset/common/query_context.py:/app/superset/common/query_context.py
+      - ./UM_Logo.png:/app/superset/static/assets/images/UM_Logo.png
+      - ./Umoney_Icon_Logo.png:/app/superset/static/assets/images/UM_Icon.png
+      - ./superset/views/base.py:/app/superset/views/base.py
+      - ./superset/daos/dashboard.py:/app/superset/daos/dashboard.py
+      - ./superset/templates/superset/video_wall.html:/app/superset/templates/superset/video_wall.html
+      - ./video_wall_config.json:/app/video_wall_config.json
+      - ./superset/views/core.py:/app/superset/views/core.py
+      - ./superset/security/manager.py:/app/superset/security/manager.py
+      - ./superset/dashboards/filters.py:/app/superset/dashboards/filters.py
+      - ./superset/commands/dashboard/update.py:/app/superset/commands/dashboard/update.py
+      - ./superset/reports/api.py:/app/superset/reports/api.py
+      - ./superset/constants.py:/app/superset/constants.py
+      - ./superset/reports/schemas.py:/app/superset/reports/schemas.py
+      - ./superset/tasks/scheduler.py:/app/superset/tasks/scheduler.py
+      - ./superset/templates/tail_js_custom_extra.html:/app/superset/templates/tail_js_custom_extra.html
+      - ./superset/security/role_dashboards.py:/app/superset/security/role_dashboards.py
+      - ./superset/row_level_security/api.py:/app/superset/row_level_security/api.py
+      - ./superset/commands/security/create.py:/app/superset/commands/security/create.py
+      - ./superset/commands/security/update.py:/app/superset/commands/security/update.py
+      - ./superset/commands/security/exceptions.py:/app/superset/commands/security/exceptions.py
+      - ./superset/commands/security/rls_clause.py:/app/superset/commands/security/rls_clause.py
+      - ./superset/security/list_search.py:/app/superset/security/list_search.py
+      - ./superset/templates/superset/fab_overrides/keyword_list.html:/app/superset/templates/superset/fab_overrides/keyword_list.html
+      - ./superset/templates/superset/fab_overrides/user_edit.html:/app/superset/templates/superset/fab_overrides/user_edit.html
+      - ./superset/commands/report/create.py:/app/superset/commands/report/create.py
+      - ./superset/reports/types.py:/app/superset/reports/types.py
+      - ./superset/utils/pdf.py:/app/superset/utils/pdf.py
+      - ./Inter-SemiBold.ttf:/app/pdf_assets/Inter-SemiBold.ttf:ro
+      - ./Inter-Regular.ttf:/app/pdf_assets/Inter-Regular.ttf:ro
+      - ./superset/models/helpers.py:/app/superset/models/helpers.py
+      - ./superset/upload_file:/app/superset/upload_file
+      - ./superset/views/upload_file.py:/app/superset/views/upload_file.py
+      - ./superset/security/role_upload_file.py:/app/superset/security/role_upload_file.py
+      - ./superset/initialization/__init__.py:/app/superset/initialization/__init__.py
+
+      - ./superset/reports/models.py:/app/superset/reports/models.py
+      - ./superset/reports/notifications/__init__.py:/app/superset/reports/notifications/__init__.py
+      - ./superset/commands/report/alert.py:/app/superset/commands/report/alert.py
+      - ./superset/commands/report/base.py:/app/superset/commands/report/base.py
+      - ./superset/commands/report/update.py:/app/superset/commands/report/update.py
+      - ./superset/commands/report/exceptions.py:/app/superset/commands/report/exceptions.py
+      - ./superset/views/alerts.py:/app/superset/views/alerts.py
+      - ./superset/utils/sms.py:/app/superset/utils/sms.py
+      - ./superset/reports/notifications/sms.py:/app/superset/reports/notifications/sms.py
+
+  superset-worker-flower:
+    image: *superset-image
+    container_name: superset_worker_flower
+    command: [ "/app/docker/docker-bootstrap.sh", "flower" ]
+    env_file: .env
+    environment:
+      - SUPERSET_CONFIG_PATH=/app/superset_config.py
+      - WEBDRIVER_TYPE= chrome
+      - SCREENSHOT_SELENIUM_WEBDRIVER= chrome
+      - TZ=Asia/Ho_Chi_Minh
+    ports:
+      - 8081:5555
+    networks:
+      - superset-net
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    volumes:
+      - ./superset/charts/data/api.py:/app/superset/charts/data/api.py
+      - ./superset/common/query_context_processor.py:/app/superset/common/query_context_processor.py
+      - ./superset/charts/post_processing.py:/app/superset/charts/post_processing.py
+      - ./superset/utils/excel.py:/app/superset/utils/excel.py
+      - ./superset_config.py:/app/superset_config.py
+      - ./superset_custom_auth.py:/app/superset_custom_auth.py
+      - ./superset/reports/notifications/email.py:/app/superset/reports/notifications/email.py
+      - ./superset/utils/csv.py:/app/superset/utils/csv.py
+      - ./superset/static/assets:/app/superset/static/assets
+      - ./superset/reports/notifications/base.py:/app/superset/reports/notifications/base.py
+      - ./superset/commands/report/execute.py:/app/superset/commands/report/execute.py 
+      - ./superset/utils/filename_utils.py:/app/superset/utils/filename_utils.py
+      - ./superset/utils/core.py:/app/superset/utils/core.py
+      - ./superset/utils/webdriver.py:/app/superset/utils/webdriver.py
+      - ./superset/dashboards/api.py:/app/superset/dashboards/api.py
+      - ./superset/dashboards/word_export.py:/app/superset/dashboards/word_export.py
+      - ./superset/dashboards/report_context.py:/app/superset/dashboards/report_context.py
+      - ./superset/models/helpers.py:/app/superset/dashboards/helpers.py
+      - ./superset/charts/schemas.py:/app/superset/charts/schemas.py
+      - ./TMPL_RP.docx:/app/templates/TMPL_RP.docx:ro
+      - ./TMPL_RP_DAY.docx:/app/templates/TMPL_RP_DAY.docx:ro
+      - ./TMPL_RP_WEEK.docx:/app/templates/TMPL_RP_WEEK.docx:ro
+      - ./superset/common/query_context.py:/app/superset/common/query_context.py
+      - ./UM_Logo.png:/app/superset/static/assets/images/UM_Logo.png
+      - ./Umoney_Icon_Logo.png:/app/superset/static/assets/images/UM_Icon.png
+      - ./superset/views/base.py:/app/superset/views/base.py
+      - ./superset/daos/dashboard.py:/app/superset/daos/dashboard.py
+      - ./superset/templates/superset/video_wall.html:/app/superset/templates/superset/video_wall.html
+      - ./video_wall_config.json:/app/video_wall_config.json
+      - ./superset/views/core.py:/app/superset/views/core.py
+      - ./superset/security/manager.py:/app/superset/security/manager.py
+      - ./superset/dashboards/filters.py:/app/superset/dashboards/filters.py
+      - ./superset/commands/dashboard/update.py:/app/superset/commands/dashboard/update.py
+      - ./superset/reports/api.py:/app/superset/reports/api.py
+      - ./superset/constants.py:/app/superset/constants.py
+      - ./superset/reports/schemas.py:/app/superset/reports/schemas.py
+      - ./superset/tasks/scheduler.py:/app/superset/tasks/scheduler.py
+      - ./superset/templates/tail_js_custom_extra.html:/app/superset/templates/tail_js_custom_extra.html
+      - ./superset/security/role_dashboards.py:/app/superset/security/role_dashboards.py
+      - ./superset/row_level_security/api.py:/app/superset/row_level_security/api.py
+      - ./superset/commands/security/create.py:/app/superset/commands/security/create.py
+      - ./superset/commands/security/update.py:/app/superset/commands/security/update.py
+      - ./superset/commands/security/exceptions.py:/app/superset/commands/security/exceptions.py
+      - ./superset/commands/security/rls_clause.py:/app/superset/commands/security/rls_clause.py
+      - ./superset/security/list_search.py:/app/superset/security/list_search.py
+      - ./superset/templates/superset/fab_overrides/keyword_list.html:/app/superset/templates/superset/fab_overrides/keyword_list.html
+      - ./superset/templates/superset/fab_overrides/user_edit.html:/app/superset/templates/superset/fab_overrides/user_edit.html
+      - ./superset/commands/report/create.py:/app/superset/commands/report/create.py
+      - ./superset/reports/types.py:/app/superset/reports/types.py
+      - ./superset/utils/pdf.py:/app/superset/utils/pdf.py
+      - ./Inter-SemiBold.ttf:/app/pdf_assets/Inter-SemiBold.ttf:ro
+      - ./Inter-Regular.ttf:/app/pdf_assets/Inter-Regular.ttf:ro
+      - ./superset/models/helpers.py:/app/superset/models/helpers.py
+      - ./superset/upload_file:/app/superset/upload_file
+      - ./superset/views/upload_file.py:/app/superset/views/upload_file.py
+      - ./superset/security/role_upload_file.py:/app/superset/security/role_upload_file.py
+      - ./superset/initialization/__init__.py:/app/superset/initialization/__init__.py
+
+      - ./superset/reports/models.py:/app/superset/reports/models.py
+      - ./superset/reports/notifications/__init__.py:/app/superset/reports/notifications/__init__.py
+      - ./superset/commands/report/alert.py:/app/superset/commands/report/alert.py
+      - ./superset/commands/report/base.py:/app/superset/commands/report/base.py
+      - ./superset/commands/report/update.py:/app/superset/commands/report/update.py
+      - ./superset/commands/report/exceptions.py:/app/superset/commands/report/exceptions.py
+      - ./superset/views/alerts.py:/app/superset/views/alerts.py
+      - ./superset/utils/sms.py:/app/superset/utils/sms.py
+      - ./superset/reports/notifications/sms.py:/app/superset/reports/notifications/sms.py
+        
+networks:
+  superset-net:
+    name: superset_net
