@@ -22,7 +22,9 @@ import { DashboardPage } from 'src/dashboard/containers/DashboardPage';
 
 const DashboardRoute: FC = () => {
   const { idOrSlug } = useParams<{ idOrSlug: string }>();
-  return <DashboardPage idOrSlug={idOrSlug} />;
+  // key: remount per dashboard so SPA navigation never keeps the previous
+  // dashboard state (saves used to land on the wrong dashboard)
+  return <DashboardPage key={idOrSlug} idOrSlug={idOrSlug} />;
 };
 
 export default DashboardRoute;

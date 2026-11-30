@@ -86,6 +86,7 @@ import {
   getDynamicLabelsColors,
 } from '../../utils/colorScheme';
 import type { DashboardState, GetState, RootState, Slice } from '../types';
+import { notifyDashboardMetadataSaved } from '../util/dashboardWriteGuard';
 
 // Dashboard dispatch type. The base ThunkDispatch handles dashboard-specific
 // thunks. The intersection with a generic function-accepting overload allows
@@ -597,6 +598,7 @@ export function saveDashboardRequest(
         event: 'dashboard_properties_changed',
       });
 
+      notifyDashboardMetadataSaved(id);
       dispatch(addSuccessToast(t('This dashboard was saved successfully.')));
       dispatch(setOverrideConfirm(undefined));
       return response;

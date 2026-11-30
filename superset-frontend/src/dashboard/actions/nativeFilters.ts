@@ -35,6 +35,7 @@ import {
   nativeFiltersConfigChanged,
 } from './dashboardInfo';
 import { SaveFilterChangesType } from '../components/nativeFilters/FiltersConfigModal/types';
+import { notifyDashboardMetadataSaved } from '../util/dashboardWriteGuard';
 
 export const SET_NATIVE_FILTERS_CONFIG_BEGIN =
   'SET_NATIVE_FILTERS_CONFIG_BEGIN';
@@ -89,6 +90,7 @@ export const setFilterConfiguration =
     });
     try {
       const response = await updateFilters(filterChanges);
+      notifyDashboardMetadataSaved(id);
       dispatch({
         type: SET_NATIVE_FILTERS_CONFIG_COMPLETE,
         filterChanges: response.result,

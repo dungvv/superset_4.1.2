@@ -78,6 +78,7 @@ import {
   consumeTabsForReload,
   saveTabsForReload,
 } from '../util/restoreTabsOnReload';
+import { subscribeDashboardMetadataSaved } from '../util/dashboardWriteGuard';
 
 export const DashboardPageIdContext = createContext('');
 
@@ -246,6 +247,14 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const css =
     useSelector((state: RootState) => state.dashboardInfo.css) ||
     dashboard?.css;
+
+  useEffect(
+    () =>
+      // Metadata saved in another tab: reload so this tab cannot overwrite it
+      // eslint-disable-next-line no-restricted-globals
+      subscribeDashboardMetadataSaved(id, () => window.location.reload()),
+    [id],
+  );
 
   useEffect(() => {
     // mark tab id as redundant when user closes browser tab - a new id will be

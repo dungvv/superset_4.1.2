@@ -28,15 +28,22 @@ import {
   RootState,
 } from 'src/dashboard/types';
 import { onSave } from './dashboardState';
+import { notifyDashboardMetadataSaved } from '../util/dashboardWriteGuard';
 
-const createUpdateDashboardApi = (id: number) =>
-  makeApi<
+const createUpdateDashboardApi = (id: number) => {
+  const update = makeApi<
     Partial<DashboardInfo>,
     { result: Partial<DashboardInfo>; last_modified_time: number }
   >({
     method: 'PUT',
     endpoint: `/api/v1/dashboard/${id}`,
   });
+  return async (payload: Partial<DashboardInfo>) => {
+    const response = await update(payload);
+    notifyDashboardMetadataSaved(id);
+    return response;
+  };
+};
 
 export const DASHBOARD_INFO_UPDATED = 'DASHBOARD_INFO_UPDATED';
 export const DASHBOARD_INFO_FILTERS_CHANGED = 'DASHBOARD_INFO_FILTERS_CHANGED';
