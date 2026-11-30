@@ -205,6 +205,8 @@ kombu==5.5.3
     # via celery
 limits==5.1.0
     # via flask-limiter
+lxml==6.2.1
+    # via python-docx
 mako==1.3.10
     # via
     #   apache-superset (pyproject.toml)
@@ -334,6 +336,8 @@ python-dateutil==2.9.0.post0
     #   holidays
     #   pandas
     #   shillelagh
+python-docx==1.2.0
+    # via apache-superset (pyproject.toml)
 python-dotenv==1.1.0
     # via apache-superset (pyproject.toml)
 pytz==2025.2
@@ -428,6 +432,7 @@ typing-extensions==4.15.0
     #   pydantic
     #   pydantic-core
     #   pyopenssl
+    #   python-docx
     #   referencing
     #   selenium
     #   shillelagh

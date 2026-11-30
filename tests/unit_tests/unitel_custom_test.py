@@ -167,3 +167,62 @@ def test_partner_roles_in_session_only_apply_to_their_user(
     mocker.patch("superset_custom_auth.g", user=bob)
     assert sm._session_external_user() == {}
     ctx.pop()
+
+
+def _png_data_uri() -> str:
+    import base64
+    import struct
+    import zlib
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data))
+        )
+
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00"))
+        + chunk(b"IEND", b"")
+    )
+    return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+def test_word_template_fills_text_and_chart_placeholders(tmp_path: Any) -> None:
+    import io
+
+    from docx import Document
+
+    from superset.dashboards.word_export import build_template_word_document
+
+    template = Document()
+    template.add_paragraph("BÁO CÁO NGÀY {{ report_date }}")
+    template.add_paragraph("{{ 1. Tỷ lệ giao dịch thành công }}")
+    template.add_paragraph("{{ unknown_placeholder }}")
+    path = tmp_path / "tmpl.docx"
+    template.save(path)
+
+    output = build_template_word_document(
+        [{"name": "1.  tỷ lệ giao dịch thành công", "image": _png_data_uri()}],
+        path,
+        {"report_date": "29/11/2026"},
+    )
+    doc = Document(io.BytesIO(output))
+    texts = [p.text for p in doc.paragraphs]
+    assert texts[0] == "BÁO CÁO NGÀY 29/11/2026"
+    # chart matched despite case/whitespace differences, replaced by an image
+    assert len(doc.inline_shapes) == 1
+    assert texts[2] == "{{ unknown_placeholder }}"
+
+
+def test_docx_content_disposition_keeps_unicode_name() -> None:
+    from superset.dashboards.api import _build_docx_content_disposition
+
+    header = _build_docx_content_disposition('Báo cáo\r\n"ngày".docx')
+    assert "\r" not in header
+    assert "\n" not in header
+    assert 'filename="Bao_cao_ngay_.docx"' in header
+    assert "filename*=UTF-8''B%C3%A1o%20c%C3%A1o_" in header

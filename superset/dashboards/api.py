@@ -17,9 +17,12 @@
 # pylint: disable=too-many-lines
 import functools
 import logging
+import re
+import unicodedata
 from datetime import datetime
 from io import BytesIO
 from typing import Any, Callable, cast
+from urllib.parse import quote
 from zipfile import is_zipfile, ZipFile
 
 import prison
@@ -39,7 +42,7 @@ from marshmallow import ValidationError
 from werkzeug.wrappers import Response as WerkzeugResponse
 from werkzeug.wsgi import FileWrapper
 
-from superset import db
+from superset import db, thumbnail_cache
 from superset.charts.schemas import ChartEntityResponseSchema
 from superset.commands.dashboard.copy import CopyDashboardCommand
 from superset.commands.dashboard.create import CreateDashboardCommand
@@ -90,6 +93,7 @@ from superset.dashboards.filters import (
     FilterRelatedRoles,
 )
 from superset.dashboards.permalink.types import DashboardPermalinkState
+from superset.dashboards.report_context import build_template_context
 from superset.dashboards.schemas import (
     CacheScreenshotSchema,
     DashboardCacheScreenshotResponseSchema,
@@ -113,11 +117,25 @@ from superset.dashboards.schemas import (
     TabsPayloadSchema,
     thumbnail_query_schema,
 )
+from superset.dashboards.word_export import (
+    build_default_word_document,
+    build_template_word_document,
+    DOCX_CONTENT_TYPE,
+    is_template_dashboard,
+)
 from superset.exceptions import ScreenshotImageNotAvailableException
 from superset.extensions import event_logger
 from superset.models.dashboard import Dashboard
 from superset.models.embedded_dashboard import EmbeddedDashboard
 from superset.security.guest_token import GuestUser
+from superset.tasks.report_export import (
+    generate_dashboard_report,
+    report_cache_key,
+    set_report_state,
+    STATUS_FAILED,
+    STATUS_PENDING,
+    STATUS_READY,
+)
 from superset.tasks.thumbnails import (
     cache_dashboard_screenshot,
     cache_dashboard_thumbnail,
@@ -126,13 +144,14 @@ from superset.tasks.utils import get_current_user
 from superset.utils import json
 from superset.utils.core import parse_boolean_string
 from superset.utils.file import get_filename
+from superset.utils.hashing import hash_from_dict
 from superset.utils.pdf import build_pdf_from_screenshots
 from superset.utils.screenshots import (
     DashboardScreenshot,
     DEFAULT_DASHBOARD_WINDOW_SIZE,
     ScreenshotCachePayload,
 )
-from superset.utils.urls import get_url_path
+from superset.utils.urls import get_url_path, modify_url_query
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
     RelatedFieldFilter,
@@ -150,6 +169,24 @@ from superset.views.filters import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _build_docx_content_disposition(filename: str) -> str:
+    """ASCII fallback plus RFC 5987 UTF-8 name, so Vietnamese titles survive."""
+    cleaned_filename = re.sub(r'[\r\n"\\]+', "_", filename).strip() or "dashboard.docx"
+    ascii_filename = (
+        unicodedata.normalize("NFKD", cleaned_filename)
+        .encode("ascii", "ignore")
+        .decode("ascii")
+    )
+    ascii_filename = re.sub(r"[^A-Za-z0-9._-]+", "_", ascii_filename).strip("._")
+    if not ascii_filename:
+        ascii_filename = "dashboard.docx"
+
+    return (
+        f'attachment; filename="{ascii_filename}"; '
+        f"filename*=UTF-8''{quote(cleaned_filename)}"
+    )
 
 
 def with_dashboard(
@@ -242,6 +279,10 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
         "copy_dash",
         "cache_dashboard_screenshot",
         "screenshot",
+        "export_word",
+        "export_report",
+        "export_report_result",
+        "periodic_reload_config",
         "put_filters",
         "put_chart_customizations",
         "put_colors",
@@ -2189,5 +2230,396 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
                 "last_modified_time": dash.changed_on.replace(
                     microsecond=0
                 ).timestamp(),
+            },
+        )
+
+    @expose("/periodic_reload_config/", methods=("GET",))
+    @protect()
+    @safe
+    @permission_name("read")
+    def periodic_reload_config(self) -> WerkzeugResponse:
+        """Get dashboard IDs that should have periodic page reload.
+        ---
+        get:
+          summary: Get periodic reload config
+          description: >-
+            Returns the list of dashboard IDs configured for periodic page reload
+            (for kiosk/video wall displays).
+          responses:
+            200:
+              description: Periodic reload config
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      dashboard_ids:
+                        type: array
+                        items:
+                          type: integer
+                        description: List of dashboard IDs
+        """
+        dashboard_ids = current_app.config.get("DASHBOARDS_WITH_PERIODIC_RELOAD", [])
+        eager_tab_dashboard_ids = current_app.config.get(
+            "DASHBOARDS_WITH_EAGER_TAB_LOADING", []
+        )
+        return self.response(
+            200,
+            dashboard_ids=dashboard_ids,
+            eager_tab_dashboard_ids=eager_tab_dashboard_ids,
+        )
+
+    @expose("/<id_or_slug>/export_word/", methods=("POST",))
+    @protect()
+    @safe
+    @permission_name("read")
+    @statsd_metrics
+    def export_word(self, id_or_slug: str, **kwargs: Any) -> WerkzeugResponse:
+        """Export dashboard to a Word document.
+        ---
+        post:
+          summary: Export dashboard to Word
+          description: >-
+            Accepts chart screenshot images (base64 data URIs) with their
+            grid positions and generates a downloadable Word document.
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    charts:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          image:
+                            type: string
+                            description: Base64 data URI of the chart screenshot
+                          name:
+                            type: string
+                            description: Chart name for template placeholders
+                          row:
+                            type: integer
+                            description: Grid row position
+                          col:
+                            type: integer
+                            description: Grid column position
+                          width:
+                            type: integer
+                            description: Chart width (px)
+                          height:
+                            type: integer
+                            description: Chart height (px)
+                    dashboard_title:
+                      type: string
+                    time_grain:
+                      type: string
+                      description: >-
+                        day/week/month/quarter/year/custom. The server derives
+                        report_type, sum_type, report_date, _from and
+                        _start_date from this.
+                    current_start_date:
+                      type: string
+                      description: Period start, ISO (YYYY-MM-DD)
+                    current_end_date:
+                      type: string
+                      description: Period end, ISO (YYYY-MM-DD)
+                    kpi_counts:
+                      type: object
+                      description: KPI tallies collected from the rendered charts
+          responses:
+            200:
+              description: Word document binary
+              content:
+                application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+                  schema:
+                    type: string
+                    format: binary
+            400:
+              $ref: '#/components/responses/400'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        try:
+            data = request.json
+            if not data or not data.get("charts"):
+                return self.response_400(message="No charts provided")
+
+            charts = data["charts"]
+            dashboard_title = data.get("dashboard_title", "Dashboard Export")
+            logger.info(
+                "[WordExport] request: time_grain=%r start=%r end=%r "
+                "title=%r charts=%d chart_names=%s kpi_count_keys=%s",
+                data.get("time_grain"),
+                data.get("current_start_date"),
+                data.get("current_end_date"),
+                dashboard_title,
+                len(charts),
+                [c.get("name") for c in charts],
+                sorted((data.get("kpi_counts") or {}).keys()),
+            )
+            template_context = build_template_context(
+                str(data.get("time_grain", "")),
+                str(data.get("current_start_date", "")),
+                str(data.get("current_end_date", "")),
+                data.get("kpi_counts"),
+            )
+            logger.info(
+                "[WordExport] template_context (image data excluded): %s",
+                template_context,
+            )
+            try:
+                dashboard = DashboardDAO.get_by_id_or_slug(id_or_slug)
+            except DashboardAccessDeniedError:
+                return self.response_403()
+            except DashboardNotFoundError:
+                return self.response_404()
+
+            template_dashboards = current_app.config.get(
+                "WORD_EXPORT_TEMPLATE_DASHBOARDS",
+                (),
+            )
+            time_grain = str(data.get("time_grain", "")).strip().lower()
+            template_by_grain = current_app.config.get(
+                "WORD_EXPORT_TEMPLATE_BY_TIME_GRAIN",
+                {},
+            )
+            default_template = current_app.config.get(
+                "WORD_EXPORT_TEMPLATE_PATH",
+                "TMPL_RP.docx",
+            )
+            template_path = template_by_grain.get(time_grain, default_template)
+
+            if is_template_dashboard(
+                dashboard.id,
+                dashboard.slug,
+                dashboard.dashboard_title,
+                template_dashboards,
+            ):
+                logger.info(
+                    "[WordExport] template mode: path=%r grain=%r",
+                    template_path,
+                    time_grain,
+                )
+                output = build_template_word_document(
+                    charts,
+                    template_path,
+                    template_context,
+                )
+            else:
+                logger.info(
+                    "[WordExport] default mode (dashboard %r not in template list)",
+                    dashboard.id,
+                )
+                output = build_default_word_document(charts, dashboard_title)
+
+            filename = f"{dashboard_title.replace(' ', '_')}_export.docx"
+
+            return Response(
+                output,
+                mimetype=DOCX_CONTENT_TYPE,
+                headers={
+                    "Content-Disposition": _build_docx_content_disposition(
+                        filename,
+                    ),
+                },
+            )
+
+        except Exception as e:
+            logger.exception("Error generating Word document")
+            return self.response_500(message=str(e))
+
+    @expose("/<id_or_slug>/export_report/", methods=("POST",))
+    @protect()
+    @safe
+    @permission_name("read")
+    @statsd_metrics
+    def export_report(self, id_or_slug: str) -> WerkzeugResponse:
+        """Generate a Word/PDF dashboard report server-side.
+
+        Unlike export_word, chart images are rendered headlessly instead of
+        being posted by the browser, so automated clients need no DOM.
+        ---
+        post:
+            summary: Generate a dashboard report (docx or pdf)
+            parameters:
+            - in: path
+            schema:
+                type: string
+            name: id_or_slug
+            requestBody:
+            required: false
+            content:
+                application/json:
+                schema:
+                    type: object
+                    properties:
+                    format:
+                        type: string
+                        enum: [docx, pdf]
+                    time_grain:
+                        type: string
+                        description: day, week, month, quarter, year or custom
+                    current_start_date:
+                        type: string
+                        description: ISO date (YYYY-MM-DD)
+                    current_end_date:
+                        type: string
+                        description: ISO date (YYYY-MM-DD)
+                    url_params:
+                        type: object
+                        description: Extra query params for the rendered dashboard
+                    kpi_counts:
+                        type: object
+                        description: Overrides the KPI counts scraped from the DOM
+            responses:
+            202:
+                description: Report generation accepted
+            400:
+                $ref: '#/components/responses/400'
+            404:
+                $ref: '#/components/responses/404'
+            500:
+                $ref: '#/components/responses/500'
+        """
+        data = request.json or {}
+        export_format = str(data.get("format", "docx")).lower()
+        if export_format not in ("docx", "pdf"):
+            return self.response_400(message="format must be 'docx' or 'pdf'")
+
+        try:
+            dashboard = DashboardDAO.get_by_id_or_slug(id_or_slug)
+        except DashboardAccessDeniedError:
+            return self.response_403()
+        except DashboardNotFoundError:
+            return self.response_404()
+
+        if not thumbnail_cache:
+            return self.response_500(
+                message="No cache configured; report export requires a cache"
+            )
+
+        time_grain = str(data.get("time_grain", ""))
+        start_date = str(data.get("current_start_date", ""))
+        end_date = str(data.get("current_end_date", ""))
+
+        # These params drive the charts themselves: the KPI and time-filter
+        # plugins read the period straight off window.location.search.
+        url_params: dict[str, Any] = {
+            "time_grain": time_grain,
+            "current_start_date": start_date,
+            "current_end_date": end_date,
+        }
+        url_params.update(data.get("url_params") or {})
+        url_params = {k: v for k, v in url_params.items() if v not in (None, "")}
+
+        dashboard_url = modify_url_query(
+            get_url_path("Superset.dashboard", dashboard_id_or_slug=dashboard.id),
+            **url_params,
+        )
+
+        template_context = build_template_context(
+            time_grain,
+            start_date,
+            end_date,
+            data.get("kpi_counts"),
+        )
+
+        cache_key = report_cache_key(
+            dashboard.id,
+            hash_from_dict(
+                {
+                    "url": dashboard_url,
+                    "context": template_context,
+                    "format": export_format,
+                }
+            ),
+            export_format,
+        )
+        set_report_state(cache_key, STATUS_PENDING)
+
+        generate_dashboard_report.delay(
+            dashboard_id=dashboard.id,
+            dashboard_url=dashboard_url,
+            cache_key=cache_key,
+            export_format=export_format,
+            template_context=template_context,
+            username=get_current_user(),
+            time_grain=time_grain,
+        )
+
+        return self.response(
+            202,
+            cache_key=cache_key,
+            result_url=get_url_path(
+                "DashboardRestApi.export_report_result",
+                id_or_slug=str(dashboard.id),
+                cache_key=cache_key,
+            ),
+        )
+
+    @expose("/<id_or_slug>/export_report/<path:cache_key>/", methods=("GET",))
+    @protect()
+    @safe
+    @permission_name("read")
+    @statsd_metrics
+    def export_report_result(self, id_or_slug: str, cache_key: str) -> WerkzeugResponse:
+        """Fetch a generated report, or its progress.
+        ---
+        get:
+            summary: Get a generated dashboard report
+            parameters:
+            - in: path
+            schema:
+                type: string
+            name: id_or_slug
+            - in: path
+            schema:
+                type: string
+            name: cache_key
+            responses:
+            200:
+                description: Report binary
+                content:
+                application/pdf:
+                    schema:
+                    type: string
+                    format: binary
+            202:
+                description: Still generating
+            404:
+                $ref: '#/components/responses/404'
+            500:
+                $ref: '#/components/responses/500'
+        """
+        try:
+            DashboardDAO.get_by_id_or_slug(id_or_slug)
+        except DashboardAccessDeniedError:
+            return self.response_403()
+        except DashboardNotFoundError:
+            return self.response_404()
+
+        state = thumbnail_cache.get(cache_key) if thumbnail_cache else None
+        if not state:
+            return self.response_404()
+
+        status = state.get("status")
+        if status == STATUS_FAILED:
+            return self.response_500(
+                message=state.get("error") or "Report generation failed"
+            )
+        if status != STATUS_READY or not state.get("content"):
+            return self.response(202, status=STATUS_PENDING)
+
+        filename = state.get("filename") or "dashboard_export"
+        is_pdf = filename.endswith(".pdf")
+
+        return Response(
+            state["content"],
+            mimetype="application/pdf" if is_pdf else DOCX_CONTENT_TYPE,
+            headers={
+                "Content-Disposition": _build_docx_content_disposition(filename),
             },
         )

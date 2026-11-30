@@ -1371,6 +1371,7 @@ class CeleryConfig:  # pylint: disable=too-few-public-methods
         "superset.tasks.thumbnails",
         "superset.tasks.cache",
         "superset.tasks.slack",
+        "superset.tasks.report_export",  # Unitel Word/PDF report export
     )
     result_backend = "db+sqlite:///celery_results.sqlite"
     worker_prefetch_multiplier = 1
@@ -1976,6 +1977,62 @@ ALERT_REPORTS_WEBHOOK_HTTPS_ONLY = True
 
 # A custom prefix to use on all Alerts & Reports emails
 EMAIL_REPORTS_SUBJECT_PREFIX = "[Report] "
+
+# ---------------------------------------------------
+# Unitel: dashboard Word/PDF/Excel report export
+# ---------------------------------------------------
+# Dashboard ids, slugs or titles filled into WORD_EXPORT_TEMPLATE_PATH by
+# "Download as Word" / POST /api/v1/dashboard/<id>/export_report/. Other
+# dashboards get a plain grid of chart images.
+WORD_EXPORT_TEMPLATE_DASHBOARDS: list[str | int] = []
+WORD_EXPORT_TEMPLATE_PATH = "TMPL_RP.docx"
+# Template per time_grain (day/week/month/quarter/year/custom); a grain not
+# listed falls back to WORD_EXPORT_TEMPLATE_PATH. Use absolute paths.
+WORD_EXPORT_TEMPLATE_BY_TIME_GRAIN: dict[str, str] = {}
+EXCEL_EXPORT_TEMPLATE_DASHBOARDS: list[str | int] = []
+EXCEL_EXPORT_TEMPLATE_PATH = "TMPL_RP.xlsx"
+# docx -> pdf conversion runs LibreOffice in the Celery worker
+WORD_EXPORT_SOFFICE_BINARY = "soffice"
+WORD_EXPORT_PDF_TIMEOUT = 180  # seconds, per soffice run
+# How long a generated report stays downloadable from the thumbnail cache
+WORD_EXPORT_CACHE_TIMEOUT = 3600
+# Chart screenshot scale; 2 keeps chart text sharp in print
+WORD_EXPORT_PIXEL_DENSITY = 2
+# Kiosk dashboards: full page reload every 15 minutes / charts on all tabs
+# render at once. Read by the frontend from /api/v1/dashboard/periodic_reload_config/
+DASHBOARDS_WITH_PERIODIC_RELOAD: list[int] = []
+DASHBOARDS_WITH_EAGER_TAB_LOADING: list[int] = [
+    int(value.strip())
+    for value in os.environ.get("DASHBOARDS_WITH_EAGER_TAB_LOADING", "").split(",")
+    if value.strip().isdigit()
+]
+
+# Images added to every page of report PDFs (not the dashboard "Download as PDF").
+# Header and footer are scaled to the page width and placed above / below each
+# page; the logo is drawn on the header (on a white band when there is no header
+# image). Paths are read by the Celery worker, so they must exist in its
+# container. A missing or unreadable image is skipped with a warning.
+ALERT_REPORTS_PDF_HEADER_IMAGE: str | None = None
+ALERT_REPORTS_PDF_FOOTER_IMAGE: str | None = None
+ALERT_REPORTS_PDF_LOGO: str | None = None
+ALERT_REPORTS_PDF_LOGO_POSITION = "left"  # left | center | right
+# Title of the PDF header: the report's name, then the day it is generated.
+# The date is formatted with strftime, e.g. "Ngày %d/%m/%Y".
+ALERT_REPORTS_PDF_SHOW_TITLE = False
+ALERT_REPORTS_PDF_DATE_FORMAT = "%d/%m/%Y"
+# TrueType font of the title; it must have the characters of the report names
+# (Vietnamese, ...). Falls back to DejaVu Sans / Liberation Sans / Noto Sans.
+ALERT_REPORTS_PDF_FONT: str | None = None
+# Font of the date line and the page number; falls back to ALERT_REPORTS_PDF_FONT
+ALERT_REPORTS_PDF_FONT_REGULAR: str | None = None
+# Page number at the bottom of every page, "{page}" and "{pages}" are replaced
+# (e.g. "Trang {page}/{pages}"). Drawn with ALERT_REPORTS_PDF_FONT.
+ALERT_REPORTS_PDF_PAGE_NUMBER = False
+ALERT_REPORTS_PDF_PAGE_FORMAT = "Trang {page}"
+ALERT_REPORTS_PDF_PAGE_POSITION = "center"  # left | center | right
+# Also show the pages of a PDF report in the body of the email (one image per
+# page), next to the PDF attachment. Makes the email heavier.
+ALERT_REPORTS_PDF_INLINE_IMAGES = False
 
 # The text for call-to-action link in Alerts & Reports emails
 EMAIL_REPORTS_CTA = "Explore in Superset"
