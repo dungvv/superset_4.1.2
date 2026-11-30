@@ -699,6 +699,7 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
         skipped: list[dict[str, Any]] = []
         errors: list[dict[str, Any]] = []
 
+        seen_ids: set[Any] = set()
         for index, item in enumerate(items):
             report_id = item.get("id") if isinstance(item, dict) else item
             filter_date = item.get("filter_date") if isinstance(item, dict) else None
@@ -707,6 +708,11 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
             except (TypeError, ValueError):
                 errors.append({"id": report_id, "reason": "Invalid report id"})
                 continue
+            # the same report twice in one request would send it twice
+            if report_id in seen_ids:
+                skipped.append({"id": report_id, "reason": "Duplicate"})
+                continue
+            seen_ids.add(report_id)
 
             # same owner/role filter as every other endpoint of this API: a user
             # may only fire reports they can see
