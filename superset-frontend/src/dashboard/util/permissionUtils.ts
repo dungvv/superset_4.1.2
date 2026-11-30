@@ -28,6 +28,9 @@ import { findPermission } from 'src/utils/findPermission';
 // this should really be a config value,
 // but is hardcoded in backend logic already, so...
 const ADMIN_ROLE_NAME = 'admin';
+// Unitel content editors; keep in sync with CONTENT_EDITOR_ROLE_NAMES in
+// superset/security/manager.py
+const ALPHA_ROLE_NAMES = ['alpha', 'grp_alpha'];
 
 export const isUserAdmin = (
   user?: UserWithPermissionsAndRoles | UndefinedUser,
@@ -35,6 +38,14 @@ export const isUserAdmin = (
   isUserWithPermissionsAndRoles(user) &&
   Object.keys(user.roles || {}).some(
     role => role.toLowerCase() === ADMIN_ROLE_NAME,
+  );
+
+export const isUserAlpha = (
+  user?: UserWithPermissionsAndRoles | UndefinedUser,
+) =>
+  isUserWithPermissionsAndRoles(user) &&
+  Object.keys(user.roles || {}).some(role =>
+    ALPHA_ROLE_NAMES.includes(role.toLowerCase()),
   );
 
 const isUserDashboardOwner = (
@@ -49,7 +60,9 @@ export const canUserEditDashboard = (
   user?: UserWithPermissionsAndRoles | UndefinedUser | null,
 ) =>
   isUserWithPermissionsAndRoles(user) &&
-  (isUserAdmin(user) || isUserDashboardOwner(dashboard, user)) &&
+  (isUserAdmin(user) ||
+    isUserAlpha(user) ||
+    isUserDashboardOwner(dashboard, user)) &&
   findPermission('can_write', 'Dashboard', user?.roles);
 
 export function userHasPermission(
@@ -78,4 +91,41 @@ export const canUserSaveAsDashboard = (
   findPermission('can_write', 'Dashboard', user?.roles) &&
   (!isFeatureEnabled(FeatureFlag.DashboardRbac) ||
     isUserAdmin(user) ||
+    isUserAlpha(user) ||
     isUserDashboardOwner(dashboard, user));
+
+type OwnerRef = number | { id?: number; value?: number } | null | undefined;
+
+/**
+ * Mirrors raise_for_ownership on the backend: Admin, Alpha, chart owners and
+ * owners of a dashboard that contains the chart may overwrite it.
+ */
+export function canUserOverwriteChart(
+  slice?: {
+    owners?: OwnerRef[] | unknown;
+    is_managed_externally?: boolean;
+    dashboards?: { owners?: { id?: number }[] }[];
+  } | null,
+  user?: UserWithPermissionsAndRoles | UndefinedUser | null,
+): boolean {
+  if (!slice || slice.is_managed_externally) {
+    return false;
+  }
+  if (isUserAdmin(user ?? undefined) || isUserAlpha(user ?? undefined)) {
+    return true;
+  }
+  // ownership needs only the id (explore state may carry a partial user)
+  const userId = Number(user && 'userId' in user ? user.userId : NaN);
+  if (Number.isNaN(userId)) {
+    return false;
+  }
+  const owners: OwnerRef[] = Array.isArray(slice.owners) ? slice.owners : [];
+  const ownerId = (owner: OwnerRef) =>
+    typeof owner === 'object' ? (owner?.id ?? owner?.value) : owner;
+  if (owners.some(owner => Number(ownerId(owner)) === userId)) {
+    return true;
+  }
+  return (slice.dashboards || []).some(dash =>
+    (dash?.owners || []).some(owner => Number(owner?.id) === userId),
+  );
+}

@@ -58,7 +58,7 @@ import Owner from 'src/types/Owner';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import { Icons } from '@superset-ui/core/components/Icons';
 import WarningIconWithTooltip from '@superset-ui/core/components/WarningIconWithTooltip';
-import { isUserAdmin } from 'src/dashboard/util/permissionUtils';
+import { isUserAdmin, isUserAlpha } from 'src/dashboard/util/permissionUtils';
 
 import {
   PAGE_SIZE,
@@ -424,8 +424,11 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         Cell: ({ row: { original } }: any) => {
           // Verify owner or isAdmin
           const allowEdit =
-            original.owners.map((o: Owner) => o.id).includes(user.userId) ||
-            isUserAdmin(user);
+            original.owners.some(
+              (o: Owner) => Number(o.id) === Number(user.userId),
+            ) ||
+            isUserAdmin(user) ||
+            isUserAlpha(user);
 
           const handleEdit = () => openDatasetEditModal(original);
           const handleDelete = () => openDatasetDeleteModal(original);

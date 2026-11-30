@@ -28,6 +28,8 @@ import {
   canUserEditDashboard,
   canUserSaveAsDashboard,
   isUserAdmin,
+  isUserAlpha,
+  canUserOverwriteChart,
 } from './permissionUtils';
 
 const ownerUser: UserWithPermissionsAndRoles = {
@@ -53,10 +55,18 @@ const adminUser: UserWithPermissionsAndRoles = {
   username: 'admin',
 };
 
+// Unitel: Alpha edits all content, so the outsider needs a non-Alpha role
 const outsiderUser: UserWithPermissionsAndRoles = {
   ...ownerUser,
+  roles: { Editor: [['can_write', 'Dashboard']] },
   userId: 3,
   username: 'outsider',
+};
+
+const alphaUser: UserWithPermissionsAndRoles = {
+  ...ownerUser,
+  userId: 4,
+  username: 'alpha',
 };
 
 const owner: Owner = {
@@ -232,5 +242,50 @@ describe('canUserSaveAsDashboard with RBAC feature flag enabled', () => {
 
   test('reject non-owners', () => {
     expect(canUserSaveAsDashboard(dashboard, outsiderUser)).toEqual(false);
+  });
+});
+
+test('isUserAlpha matches Alpha and grp_alpha, case-insensitive', () => {
+  expect(isUserAlpha(alphaUser)).toBe(true);
+  expect(isUserAlpha({ ...outsiderUser, roles: { GRP_ALPHA: [] } })).toBe(true);
+  expect(isUserAlpha(outsiderUser)).toBe(false);
+  expect(isUserAlpha(undefinedUser)).toBe(false);
+});
+
+test('Alpha can edit dashboards it does not own', () => {
+  expect(canUserEditDashboard(dashboard, alphaUser)).toBe(true);
+});
+
+describe('canUserOverwriteChart', () => {
+  const slice = { owners: [1], dashboards: [{ owners: [{ id: 5 }] }] };
+
+  test('chart owner, Admin and Alpha can overwrite', () => {
+    expect(canUserOverwriteChart(slice, ownerUser)).toBe(true);
+    expect(canUserOverwriteChart({ owners: [] }, adminUser)).toBe(true);
+    expect(canUserOverwriteChart({ owners: [] }, alphaUser)).toBe(true);
+  });
+
+  test('owner of a dashboard containing the chart can overwrite', () => {
+    expect(canUserOverwriteChart(slice, { ...outsiderUser, userId: 5 })).toBe(
+      true,
+    );
+  });
+
+  test('owners given as objects are matched by id or value', () => {
+    expect(canUserOverwriteChart({ owners: [{ id: 3 }] }, outsiderUser)).toBe(
+      true,
+    );
+    expect(
+      canUserOverwriteChart({ owners: [{ value: 3 }] }, outsiderUser),
+    ).toBe(true);
+  });
+
+  test('others, externally managed charts and anonymous users cannot', () => {
+    expect(canUserOverwriteChart(slice, outsiderUser)).toBe(false);
+    expect(
+      canUserOverwriteChart({ ...slice, is_managed_externally: true }, alphaUser),
+    ).toBe(false);
+    expect(canUserOverwriteChart(slice, undefinedUser)).toBe(false);
+    expect(canUserOverwriteChart(null, adminUser)).toBe(false);
   });
 });
