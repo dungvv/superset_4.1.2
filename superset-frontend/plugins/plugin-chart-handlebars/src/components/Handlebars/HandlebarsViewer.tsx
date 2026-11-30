@@ -25,6 +25,7 @@ import { useMemo, useState } from 'react';
 import { isPlainObject } from 'lodash';
 import Helpers from 'just-handlebars-helpers';
 import HandlebarsGroupBy from 'handlebars-group-by';
+import { renderTemplate } from './renderTemplate';
 
 export interface HandlebarsViewerProps {
   templateSource: string;
@@ -47,8 +48,8 @@ export const HandlebarsViewer = ({
 
   useMemo(() => {
     try {
-      const template = Handlebars.compile(templateSource);
-      const result = template(data);
+      // no Handlebars.compile: it needs eval, blocked by the CSP
+      const result = renderTemplate(Handlebars, templateSource, data);
       setRenderedTemplate(result);
       setError('');
     } catch (error) {

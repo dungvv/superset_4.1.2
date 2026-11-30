@@ -31,18 +31,19 @@ const Styles = styled.div<HandlebarsStylesProps>`
 
 export default function Handlebars(props: HandlebarsProps) {
   const { data, height, width, formData } = props;
-  const styleTemplateSource = formData.styleTemplate
-    ? `<style>${formData.styleTemplate}</style>`
-    : '';
-  const handlebarTemplateSource = formData.handlebarsTemplate
+  // The CSS is rendered as its own <style> element, not appended to the
+  // template: the template output is sanitized, and the sanitizer strips
+  // <style> blocks. As React text it cannot inject HTML.
+  const styleTemplateSource = formData.styleTemplate || '';
+  const templateSource = formData.handlebarsTemplate
     ? formData.handlebarsTemplate
     : '{{data}}';
-  const templateSource = `${handlebarTemplateSource}\n${styleTemplateSource} `;
 
   const rootElem = createRef<HTMLDivElement>();
 
   return (
     <Styles ref={rootElem} height={height} width={width}>
+      {styleTemplateSource && <style>{styleTemplateSource}</style>}
       <HandlebarsViewer data={{ data }} templateSource={templateSource} />
     </Styles>
   );
