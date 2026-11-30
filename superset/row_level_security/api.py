@@ -20,6 +20,7 @@ from typing import Any
 
 from flask import request, Response
 from flask_appbuilder.api import expose, protect, rison, safe
+from flask_appbuilder.models.sqla.filters import FilterContains
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import ngettext
 from marshmallow import ValidationError
@@ -31,7 +32,10 @@ from superset.commands.exceptions import (
 )
 from superset.commands.security.create import CreateRLSRuleCommand
 from superset.commands.security.delete import DeleteRLSRuleCommand
-from superset.commands.security.exceptions import RLSRuleNotFoundError
+from superset.commands.security.exceptions import (
+    RLSClauseValidationError,
+    RLSRuleNotFoundError,
+)
 from superset.commands.security.update import UpdateRLSRuleCommand
 from superset.connectors.sqla.models import RowLevelSecurityFilter
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
@@ -138,6 +142,11 @@ class RLSRestApi(BaseSupersetModelRestApi):
     related_field_filters = {
         "tables": RelatedFieldFilter("table_name", FilterRelatedTables),
         "changed_by": RelatedFieldFilter("first_name", FilterRelatedOwners),
+        "roles": RelatedFieldFilter("name", FilterContains),
+    }
+    order_rel_fields = {
+        "tables": ("table_name", "asc"),
+        "roles": ("name", "asc"),
     }
     base_related_field_filters = {
         "tables": [["id", DatasourceFilter, lambda: []]],
@@ -200,6 +209,8 @@ class RLSRestApi(BaseSupersetModelRestApi):
         try:
             new_model = CreateRLSRuleCommand(item).run()
             return self.response(201, id=new_model.id, result=item)
+        except RLSClauseValidationError as ex:
+            return self.response_422(message=str(ex))
         except RolesNotFoundValidationError as ex:
             logger.error(
                 "Role not found while creating RLS rule %s: %s",
@@ -286,6 +297,8 @@ class RLSRestApi(BaseSupersetModelRestApi):
         try:
             new_model = UpdateRLSRuleCommand(pk, item).run()
             return self.response(200, id=new_model.id, result=item)
+        except RLSClauseValidationError as ex:
+            return self.response_422(message=str(ex))
         except RolesNotFoundValidationError as ex:
             logger.error(
                 "Role not found while updating RLS rule %s: %s",
