@@ -277,3 +277,21 @@ def test_video_wall_template_escapes_chart_titles() -> None:
 def test_video_wall_requires_login(client: Any) -> None:
     response = client.get("/superset/video-wall/?charts=1,2")
     assert response.status_code in (302, 401)
+
+
+def test_default_excel_workbook_is_sized_by_chart_count() -> None:
+    import io
+
+    from openpyxl import load_workbook
+
+    from superset.dashboards.excel_export import build_default_excel_workbook
+
+    charts = [
+        {"name": "A", "image": _png_data_uri(), "row": 0, "col": 10**6},
+        {"name": "B", "image": _png_data_uri(), "row": 10**6, "col": "x"},
+    ]
+    wb = load_workbook(io.BytesIO(build_default_excel_workbook(charts, "T", {})))
+    ws = wb.active
+    assert ws["A1"].value == "T"
+    assert ws.max_column < 50
+    assert ws.max_row < 100

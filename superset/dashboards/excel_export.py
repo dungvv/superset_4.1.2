@@ -50,7 +50,17 @@ def build_default_excel_workbook(
     if context.get("start_date") or context.get("end_date"):
         ws["A2"] = f"{context.get('start_date', '')} - {context.get('end_date', '')}"
 
-    max_col = max((int(chart.get("col", 0)) for chart in charts), default=0) + 1
+    def position(chart: dict[str, Any], key: str) -> int:
+        try:
+            return int(chart.get(key, 0))
+        except (TypeError, ValueError):
+            return 0
+
+    # row/col come from the client: compact them so sheet size follows the
+    # number of charts, never the raw indices
+    rows = {r: i for i, r in enumerate(sorted({position(c, "row") for c in charts}))}
+    cols = {c: i for i, c in enumerate(sorted({position(ch, "col") for ch in charts}))}
+    max_col = len(cols) or 1
     start_row = 4
     block_height = 18
     block_width = 7
@@ -59,8 +69,8 @@ def build_default_excel_workbook(
         ws.column_dimensions[get_column_letter(col_idx)].width = 14
 
     for chart in charts:
-        row = int(chart.get("row", 0))
-        col = int(chart.get("col", 0))
+        row = rows[position(chart, "row")]
+        col = cols[position(chart, "col")]
         anchor_row = start_row + row * block_height
         anchor_col = 1 + col * block_width
         anchor = f"{get_column_letter(anchor_col)}{anchor_row}"

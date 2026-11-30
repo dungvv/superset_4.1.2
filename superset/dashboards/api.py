@@ -81,6 +81,11 @@ from superset.commands.importers.exceptions import NoValidFilesFoundError
 from superset.commands.importers.v1.utils import get_contents_from_bundle
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.dashboard import DashboardDAO, EmbeddedDashboardDAO
+from superset.dashboards.excel_export import (
+    build_default_excel_workbook,
+    build_template_excel_workbook,
+    XLSX_CONTENT_TYPE,
+)
 from superset.dashboards.filters import (
     DashboardAccessFilter,
     DashboardCertifiedFilter,
@@ -284,6 +289,7 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
         "cache_dashboard_screenshot",
         "screenshot",
         "export_word",
+        "export_excel",
         "export_report",
         "export_report_result",
         "periodic_reload_config",
@@ -2638,4 +2644,80 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
             headers={
                 "Content-Disposition": _build_docx_content_disposition(filename),
             },
+        )
+
+    @expose("/<id_or_slug>/export_excel/", methods=("POST",))
+    @protect()
+    @safe
+    @permission_name("read")
+    @statsd_metrics
+    def export_excel(self, id_or_slug: str) -> WerkzeugResponse:
+        """Export dashboard chart images to an Excel workbook.
+        ---
+        post:
+          summary: Export dashboard to Excel
+          description: >-
+            Same payload as export_word. Dashboards listed in
+            EXCEL_EXPORT_TEMPLATE_DASHBOARDS fill EXCEL_EXPORT_TEMPLATE_PATH,
+            others get one image block per chart.
+          responses:
+            200:
+              description: Excel workbook
+              content:
+                application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+                  schema:
+                    type: string
+                    format: binary
+            400:
+              $ref: '#/components/responses/400'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        data = request.json or {}
+        charts = data.get("charts")
+        if not charts or not isinstance(charts, list):
+            return self.response_400(message="No charts provided")
+        if len(charts) > WORD_EXPORT_MAX_CHARTS:
+            return self.response_400(
+                message=f"At most {WORD_EXPORT_MAX_CHARTS} charts can be exported"
+            )
+        try:
+            dashboard = DashboardDAO.get_by_id_or_slug(id_or_slug)
+        except DashboardAccessDeniedError:
+            return self.response_403()
+        except DashboardNotFoundError:
+            return self.response_404()
+
+        dashboard_title = str(data.get("dashboard_title") or "Dashboard")
+        template_context = build_template_context(
+            str(data.get("time_grain", "")),
+            str(data.get("current_start_date", "")),
+            str(data.get("current_end_date", "")),
+            data.get("kpi_counts"),
+        )
+        try:
+            if is_template_dashboard(
+                dashboard.id,
+                dashboard.slug,
+                dashboard.dashboard_title,
+                current_app.config.get("EXCEL_EXPORT_TEMPLATE_DASHBOARDS", ()),
+            ):
+                output = build_template_excel_workbook(
+                    charts,
+                    current_app.config["EXCEL_EXPORT_TEMPLATE_PATH"],
+                    template_context,
+                )
+            else:
+                output = build_default_excel_workbook(
+                    charts, dashboard_title, template_context
+                )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Error generating Excel workbook")
+            return self.response_500(message="Could not generate the Excel workbook")
+
+        filename = f"{dashboard_title.replace(' ', '_')}_export.xlsx"
+        return Response(
+            output,
+            mimetype=XLSX_CONTENT_TYPE,
+            headers={"Content-Disposition": _build_docx_content_disposition(filename)},
         )
