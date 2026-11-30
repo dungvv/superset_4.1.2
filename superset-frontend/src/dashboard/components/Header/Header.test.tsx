@@ -619,7 +619,7 @@ test('auto-refresh uses onRefresh with skipped filters and toggles refresh state
 
     jest.advanceTimersByTime(10000);
     await waitFor(() =>
-      expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 2000, 1, true),
+      expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 250, 1, true),
     );
 
     expect(fetchCharts).not.toHaveBeenCalled();

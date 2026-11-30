@@ -153,7 +153,15 @@ export const useHeaderAutoRefresh = ({
         );
       } else {
         innerPromise = Promise.resolve(
-          onRefresh(chartsToRefresh, force, interval * 0.2, dashboardId, true),
+          // prod: refresh all charts together; upstream spreads them over 20%
+          // of the interval (3 min at 15 min), which looks like stale charts
+          onRefresh(
+            chartsToRefresh,
+            force,
+            Math.min(250, interval * 0.2),
+            dashboardId,
+            true,
+          ),
         );
       }
 
