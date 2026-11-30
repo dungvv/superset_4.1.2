@@ -165,6 +165,11 @@ class ExternalAPIAuthManager(SupersetSecurityManager):
         Authenticate user using database credentials
         This method is called for standard login form
         """
+        # Roles cached by a previous partner login must not leak into this one
+        # (e.g. a DB login on the same browser after a partner login)
+        if has_request_context():
+            session.pop("external_api_user", None)
+
         # First try to authenticate via external API
         if self._verify_external_api(username, password):
             # Check if user exists in Superset database
@@ -393,9 +398,14 @@ class ExternalAPIAuthManager(SupersetSecurityManager):
         if not has_request_context():
             return {}
         try:
-            return session.get("external_api_user") or {}
+            cached = session.get("external_api_user") or {}
         except RuntimeError:
             return {}
+        # only trust partner roles cached for the user who is logged in now
+        current = getattr(getattr(g, "user", None), "username", None)
+        if not cached or cached.get("username") != current:
+            return {}
+        return cached
 
     def _find_role_ci(self, name: Optional[str], create: bool = False):
         """

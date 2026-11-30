@@ -145,3 +145,25 @@ def test_custom_auth_uses_partner_role_codes(mocker: Any) -> None:
 
     mocker.patch.object(ExternalAPIAuthManager, "is_guest_user", return_value=True)
     assert sm.is_alpha() is False
+
+
+def test_partner_roles_in_session_only_apply_to_their_user(
+    app: Any, mocker: Any
+) -> None:
+    from flask import session
+
+    from superset_custom_auth import ExternalAPIAuthManager
+
+    sm = object.__new__(ExternalAPIAuthManager)
+    ctx = app.test_request_context()
+    ctx.push()
+    session["external_api_user"] = {"username": "alice", "roles": ["Admin"]}
+    alice = mocker.MagicMock(username="alice")
+    bob = mocker.MagicMock(username="bob")
+
+    mocker.patch("superset_custom_auth.g", user=alice)
+    assert sm._session_external_user()["roles"] == ["Admin"]
+
+    mocker.patch("superset_custom_auth.g", user=bob)
+    assert sm._session_external_user() == {}
+    ctx.pop()
