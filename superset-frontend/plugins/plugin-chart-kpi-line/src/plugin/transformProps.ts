@@ -5,7 +5,7 @@ import {
   getValueFormatter,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
-import { EChartsCoreOption } from 'echarts/core';
+import { EChartsCoreOption, format } from 'echarts/core';
 import { KpiLineChartProps, KpiLineVizProps, SeriesDatum } from '../types';
 
 type KpiGoalDirection = 'greater_than' | 'less_than';
@@ -546,12 +546,13 @@ export default function transformProps(
       formatter: (params: any) => {
         if (!Array.isArray(params)) return '';
         // Header is the FULL x-axis label (untruncated, not space-split)
-        let html = `${String(params[0].name)}<br/>`;
+        // labels and series names come from data: escape them, the tooltip is HTML
+        let html = `${format.encodeHTML(String(params[0].name))}<br/>`;
         params.forEach((p: any) => {
           const value = p.data[1];
           const val = value !== null ? fmtRatio(Number(value)) : 'N/A';
           if (isThreeMetric) {
-            html += `${p.marker} ${p.seriesName}: ${val}<br/>`;
+            html += `${p.marker} ${format.encodeHTML(String(p.seriesName))}: ${val}<br/>`;
           } else {
             const raw =
               p.data[2] !== undefined && p.data[3] !== undefined
@@ -559,7 +560,7 @@ export default function transformProps(
                     Number(p.data[3]),
                   )})`
                 : '';
-            html += `${p.marker} ${p.seriesName}: ${val}%${raw}<br/>`;
+            html += `${p.marker} ${format.encodeHTML(String(p.seriesName))}: ${val}%${raw}<br/>`;
           }
         });
         return html;

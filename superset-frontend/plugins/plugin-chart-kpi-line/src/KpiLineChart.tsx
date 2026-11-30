@@ -144,7 +144,7 @@ function isWeekLikeGrain(): boolean {
   return timeGrain === 'week' || timeGrain === 'custom';
 }
 
-function openDetailUrlWithCurrentFilters(detailUrl: string): boolean {
+export function openDetailUrlWithCurrentFilters(detailUrl: string): boolean {
   if (typeof window === 'undefined') {
     return false;
   }
@@ -154,19 +154,33 @@ function openDetailUrlWithCurrentFilters(detailUrl: string): boolean {
     return false;
   }
 
-  const targetUrl = new URL(trimmedDetailUrl, window.location.origin);
+  let targetUrl: URL;
+  try {
+    targetUrl = new URL(trimmedDetailUrl, window.location.origin);
+  } catch {
+    return false;
+  }
+  // The URL is chart config typed by editors: never follow javascript:/data:
+  if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
+    return false;
+  }
+
+  if (targetUrl.origin !== window.location.origin) {
+    // the current period stays on this site; don't leak it to other hosts
+    window.open(targetUrl.toString(), '_self');
+    return true;
+  }
+
   const currentParams = new URLSearchParams(window.location.search);
   currentParams.forEach((value, key) => {
     if (!targetUrl.searchParams.has(key)) {
       targetUrl.searchParams.set(key, value);
     }
   });
-
-  const nextUrl =
-    targetUrl.origin === window.location.origin
-      ? `${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}`
-      : targetUrl.toString();
-  window.open(nextUrl, '_self');
+  window.open(
+    `${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}`,
+    '_self',
+  );
   return true;
 }
 
