@@ -107,6 +107,48 @@ RATELIMIT_STORAGE_URI = f"redis://{REDIS_HOST}:{REDIS_PORT}/3"
 
 
 # ---------------------------------------------------------------------------
+# Dashboards e-mailed as PDF on a schedule (Word template -> PDF), task
+# send_dashboard_report. Fields: see DASHBOARD_REPORT_SCHEDULES in
+# superset/config.py. Test send (only to the given address):
+#   docker exec superset6_app python -c "from superset.app import create_app;
+#   from superset.tasks.report_export import send_scheduled_dashboard_report as s;
+#   app = create_app(); ctx = app.app_context(); ctx.push();
+#   print(s('BC_CLSP', to='you@example.com'))"
+# ---------------------------------------------------------------------------
+REPORT_EMAIL_HTML = """<html><body>
+<div style="font-family:'Times New Roman', serif; font-size:13pt; line-height:1.5;">
+<p>Kính gửi Ban Giám đốc SFT,<br>
+Kính CC Ban Lãnh đạo CSC &amp; các đồng chí,</p>
+<p>Hệ thống Báo cáo điều hành UMONEY kính gửi BÁO CÁO KẾT QUẢ KPI CHẤT LƯỢNG
+DỊCH VỤ luỹ kế đến ngày <span style="color:#E14244;">{report_date}</span><br>
+Chi tiết Báo cáo trong FILE ĐÍNH KÈM.</p>
+<p>Trân trọng!</p>
+</div></body></html>"""
+
+DASHBOARD_REPORT_SCHEDULES = [
+    {
+        "name": "BC_CLSP",
+        "dashboard_id": 231,
+        # every day 08:30 (CeleryConfig.timezone below)
+        "crontab": {"minute": "30", "hour": "8"},
+        "timezone": "Asia/Ho_Chi_Minh",
+        # daily template TMPL_RP_DAY.docx (WORD_EXPORT_TEMPLATE_BY_TIME_GRAIN),
+        # report on yesterday
+        "time_grain": "day",
+        "date_offset_days": 1,
+        "filename": "BC_CLSP_{date:%d%m%Y}.pdf",
+        "subject": "BÁO CÁO CHẤT LƯỢNG DỊCH VỤ UMONEY (LUỸ KẾ) NGÀY {report_date}",
+        "body_html": REPORT_EMAIL_HTML,
+        "recipients": ["dungvv@fetek.vn"],
+        "cc": [],
+        "bcc": [],
+        "executor": "admin",
+        "dry_run": False,
+    },
+]
+
+
+# ---------------------------------------------------------------------------
 # Celery
 # ---------------------------------------------------------------------------
 class CeleryConfig:
@@ -129,7 +171,12 @@ class CeleryConfig:
         "reports.prune_log": {"queue": "reports"},
         "cache-warmup": {"queue": "cache"},
         "thumbnails.*": {"queue": "cache"},
+        # Chromium + LibreOffice: on the report workers (2 GB shm)
+        "generate_dashboard_report": {"queue": "reports"},
+        "send_dashboard_report": {"queue": "reports"},
     }
+    # crontab schedules below are in local time (default would be UTC)
+    timezone = "Asia/Ho_Chi_Minh"
 
     task_acks_late = True
     task_soft_time_limit = 1500
@@ -147,6 +194,16 @@ class CeleryConfig:
         "reports.prune_log": {
             "task": "reports.prune_log",
             "schedule": crontab(minute=10, hour=0),
+        },
+        **{
+            f"dashboard_report.{schedule['name']}": {
+                "task": "send_dashboard_report",
+                "schedule": crontab(**schedule["crontab"]),
+                "args": (schedule["name"],),
+                "options": {"expires": 3600},
+            }
+            for schedule in DASHBOARD_REPORT_SCHEDULES
+            if schedule.get("enabled", True)
         },
     }
 

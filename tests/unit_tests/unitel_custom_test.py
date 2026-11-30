@@ -416,3 +416,76 @@ def test_result_set_oracle_mixed_int_decimal_is_float() -> None:
     rows = [("a", 1), ("b", "x")]
     df = SupersetResultSet(rows, description, OracleEngineSpec).to_pandas_df()
     assert df["PCT"].tolist() == ["1", "x"]
+
+
+def test_dashboard_report_period_and_addresses() -> None:
+    from datetime import date
+
+    from superset.tasks.report_export import _addresses, report_period
+
+    day = date(2026, 11, 30)
+    assert report_period("day", day) == (day, day)
+    assert report_period("week", day) == (date(2026, 11, 24), day)
+    assert report_period("month", day) == (date(2026, 11, 1), day)
+    assert _addresses("a@x.vn; b@x.vn, ") == ["a@x.vn", "b@x.vn"]
+    assert _addresses(["a@x.vn", ""]) == ["a@x.vn"]
+    assert _addresses(None) == []
+
+
+def test_send_scheduled_dashboard_report(mocker, app_context) -> None:
+    from flask import current_app
+
+    from superset.tasks import report_export
+
+    schedule = {
+        "name": "BC_CLSP",
+        "dashboard_id": 231,
+        "time_grain": "day",
+        "date_offset_days": 1,
+        "filename": "BC_CLSP_{date:%d%m%Y}.pdf",
+        "subject": "BAO CAO NGAY {report_date}",
+        "body_html": "<p>den ngay {report_date}</p>",
+        "recipients": ["boss@x.vn"],
+        "cc": ["cc@x.vn"],
+    }
+    mocker.patch.dict(current_app.config, {"DASHBOARD_REPORT_SCHEDULES": [schedule]})
+    dashboard = mocker.Mock(id=231, slug=None, dashboard_title="KPI")
+    mocker.patch("superset.models.dashboard.Dashboard.get", return_value=dashboard)
+    mocker.patch.object(
+        report_export.security_manager, "find_user", return_value=mocker.Mock()
+    )
+    render = mocker.patch.object(
+        report_export, "render_dashboard_report", return_value=(b"%PDF", "x.pdf")
+    )
+    send = mocker.patch("superset.utils.core.send_email_smtp")
+
+    # test run: only the given address, no cc, sent even if the schedule is dry run
+    schedule["dry_run"] = True
+    result = report_export.send_scheduled_dashboard_report(
+        "BC_CLSP", to="dungvv@fetek.vn", report_date="2026-11-30"
+    )
+    assert result["sent"]
+    assert result["to"] == ["dungvv@fetek.vn"]
+    assert result["cc"] == []
+    args, kwargs = send.call_args
+    assert args[0] == "dungvv@fetek.vn"
+    assert args[1] == "BAO CAO NGAY 30/11/2026"
+    assert "30/11/2026" in args[2]
+    assert kwargs["pdf"] == {"BC_CLSP_30112026.pdf": b"%PDF"}
+    assert kwargs["cc"] is None
+    url = render.call_args[0][1]
+    assert "current_start_date=2026-11-30" in url
+    assert "time_grain=day" in url
+
+    # scheduled run with dry_run: built, not sent
+    send.reset_mock()
+    result = report_export.send_scheduled_dashboard_report("BC_CLSP")
+    assert result["sent"] is False
+    assert send.call_count == 0
+
+    # scheduled run: configured recipients and cc
+    schedule["dry_run"] = False
+    report_export.send_scheduled_dashboard_report("BC_CLSP")
+    args, kwargs = send.call_args
+    assert args[0] == "boss@x.vn"
+    assert kwargs["cc"] == "cc@x.vn"

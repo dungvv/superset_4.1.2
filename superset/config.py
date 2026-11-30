@@ -1998,6 +1998,17 @@ WORD_EXPORT_PDF_TIMEOUT = 180  # seconds, per soffice run
 WORD_EXPORT_CACHE_TIMEOUT = 3600
 # Chart screenshot scale; 2 keeps chart text sharp in print
 WORD_EXPORT_PIXEL_DENSITY = 2
+
+# Dashboards e-mailed as a PDF on a schedule (Word template -> PDF), task
+# "send_dashboard_report". Each entry:
+#   name, dashboard_id, crontab (celery crontab kwargs), time_grain ("day",
+#   "week", "month"), date_offset_days (1 = report on yesterday), timezone,
+#   filename / subject / body_html (str.format fields: date, start, end,
+#   report_date), recipients / cc / bcc, executor (username, default admin),
+#   url_params (extra dashboard URL params), dry_run (build, do not send),
+#   enabled. Add the beat entries in CeleryConfig.beat_schedule (see the
+#   deploy superset_config.py).
+DASHBOARD_REPORT_SCHEDULES: list[dict[str, Any]] = []
 # Kiosk dashboards: full page reload every 15 minutes / charts on all tabs
 # render at once. Read by the frontend from /api/v1/dashboard/periodic_reload_config/
 DASHBOARDS_WITH_PERIODIC_RELOAD: list[int] = []
