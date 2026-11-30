@@ -2389,6 +2389,15 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 return str(seconds_since_epoch * 1000)
             return f"'{dttm.strftime(tf)}'"
 
+        # Oracle cannot implicitly parse ISO string literals (ORA-01843), so
+        # untyped columns without a date format (e.g. from virtual datasets)
+        # are compared as TIMESTAMP.
+        if self.db_engine_spec.engine == "oracle":
+            if sql := self.db_engine_spec.convert_dttm(
+                "TIMESTAMP", dttm, db_extra=self.db_extra
+            ):
+                return sql
+
         return f"""'{dttm.strftime("%Y-%m-%d %H:%M:%S.%f")}'"""
 
     def get_time_filter(  # pylint: disable=too-many-arguments
@@ -2693,6 +2702,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             "to_dttm": to_dttm.isoformat() if to_dttm else None,
             "table_columns": [col.column_name for col in self.columns],
             "filter": filter,
+            "current_start_date": extras.get("current_start_date"),
+            "current_end_date": extras.get("current_end_date"),
+            "comparison_start_date": extras.get("comparison_start_date"),
+            "comparison_end_date": extras.get("comparison_end_date"),
+            "comparison_time_range": extras.get("comparison_time_range"),
+            "time_group": extras.get("time_group"),
         }
         columns = columns or []
         groupby = groupby or []
@@ -2710,6 +2725,21 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             series_limit = timeseries_limit
         series_limit_metric = series_limit_metric or timeseries_limit_metric
         template_kwargs.update(self.template_params_dict)
+
+        # Time Filter chart packs its period as
+        # current_start|current_end|comparison_start|comparison_end|time_group[|grain]
+        if time_range_params := extras.get("time_range_params", ""):
+            parts = time_range_params.split("|")
+            if len(parts) >= 5:
+                template_kwargs["time_range_params"] = time_range_params
+                template_kwargs["current_start_date"] = parts[0]
+                template_kwargs["current_end_date"] = parts[1]
+                template_kwargs["comparison_start_date"] = parts[2]
+                template_kwargs["comparison_end_date"] = parts[3]
+                template_kwargs["time_group"] = parts[4]
+                if len(parts) >= 6:
+                    template_kwargs["time_grain"] = parts[5]
+
         extra_cache_keys: list[Any] = []
         template_kwargs["extra_cache_keys"] = extra_cache_keys
         removed_filters: list[str] = []
