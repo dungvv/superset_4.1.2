@@ -14,14 +14,18 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import io
 import logging
+import re
 import textwrap
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime
-from email.utils import make_msgid, parseaddr
+from email.utils import parseaddr
 from typing import Any, Optional
 
 import nh3
+import pandas as pd
 from flask import current_app
 from flask_babel import gettext as __
 from pytz import timezone
@@ -34,9 +38,37 @@ from superset.reports.notifications.exceptions import NotificationError
 from superset.utils import json
 from superset.utils.core import HeaderDataType, send_email_smtp
 from superset.utils.decorators import statsd_gauge
+from superset.utils.filename_utils import sanitize_filename
 from superset.utils.link_redirect import process_html_links
 
 logger = logging.getLogger(__name__)
+
+# Unitel: columns searched (in order) for the business date of a CSV report
+REPORT_DATE_COLUMNS = ("BUSINESS_DATE", "DATE", "date", "business_date")
+
+
+def _zip_bytes(filename: str, content: bytes) -> bytes:
+    """Compress a bytes object into a zip archive containing the file."""
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
+        zip_file.writestr(filename, content)
+    return zip_buffer.getvalue()
+
+
+def _first_date_in(df: pd.DataFrame) -> Optional[str]:
+    """DD-MM-YYYY of the first parseable value in a date-like column."""
+    candidates = [c for c in REPORT_DATE_COLUMNS if c in df.columns] + [
+        c for c in df.columns if "date" in str(c).lower()
+    ]
+    for col in candidates:
+        idx = df[col].dropna().first_valid_index()
+        if idx is None:
+            continue
+        parsed = pd.to_datetime(df.loc[idx, col], errors="coerce")
+        if pd.notnull(parsed):
+            return parsed.strftime("%d-%m-%Y")
+    return None
+
 
 TABLE_TAGS = {"table", "th", "tr", "td", "thead", "tbody", "tfoot"}
 TABLE_ATTRIBUTES = {"colspan", "rowspan", "halign", "border", "class"}
@@ -99,17 +131,52 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
         return parseaddr(current_app.config["SMTP_MAIL_FROM"])[1].split("@")[1]
 
     def _error_template(self, text: str) -> str:
-        call_to_action = self._get_call_to_action()
+        # Unitel: no "Explore in Superset" link, the internal URL is not reachable
+        # from the mail clients that receive the reports
         return __(
             """
             <p>Your report/alert was unable to be generated because of the following error: %(text)s</p>
             <p>Please check your dashboard/chart for errors.</p>
-            <p><b><a href="%(url)s">%(call_to_action)s</a></b></p>
             """,  # noqa: E501
             text=text,
-            url=self._content.url,
-            call_to_action=call_to_action,
         )
+
+    def _report_date(self, tz: Any) -> str:
+        """Business date of the report data, else today in the report timezone."""
+        try:
+            if self._content.embedded_data is not None:
+                if found := _first_date_in(self._content.embedded_data):
+                    return found
+            if self._content.csv:
+                df = pd.read_csv(io.BytesIO(self._content.csv), nrows=5)
+                if found := _first_date_in(df):
+                    return found
+        except Exception as ex:  # pylint: disable=broad-except
+            logger.warning("Failed to extract date from report data: %s", ex)
+        return datetime.now(tz).strftime("%d-%m-%Y")
+
+    def _get_csv_filename(self) -> str:
+        """Report_{chart}_{DD-MM-YYYY}.csv, or {email subject}_{date}.csv.
+
+        The AUTO_MAIL_ prefix of a chart name is dropped. Non-CSV reports keep
+        the upstream name.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.reports.models import ReportDataFormat
+
+        report_schedule = self._content.report_schedule
+        if not report_schedule or report_schedule.report_format != ReportDataFormat.CSV:
+            return __("%(name)s.csv", name=self._name)
+
+        date_str = self._report_date(timezone(report_schedule.timezone or "UTC"))
+        if report_schedule.email_subject:
+            base_name = report_schedule.email_subject
+        elif report_schedule.chart:
+            chart_name = report_schedule.chart.slice_name
+            base_name = f"Report_{chart_name.removeprefix('AUTO_MAIL_')}"
+        else:
+            base_name = f"Report_{report_schedule.name}"
+        return f"{sanitize_filename(base_name)}_{date_str}.csv"
 
     def _get_content(self) -> EmailContent:
         if self._content.text:
@@ -117,19 +184,20 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
         # Get the domain from the 'From' address ..
         # and make a message id without the < > in the end
 
-        domain = self._get_smtp_domain()
         images = {}
+        data_attachments: dict[str, Any] = {}
 
         if self._content.screenshots:
-            images = {
-                make_msgid(domain)[1:-1]: screenshot
-                for screenshot in self._content.screenshots
-            }
+            for idx, screenshot in enumerate(self._content.screenshots):
+                image_name = __("%(name)s_%(idx)s.png", name=self._name, idx=idx + 1)
+                # the name doubles as the inline Content-ID: spaces and accented
+                # characters in report names break the cid: reference
+                images[re.sub(r"[^a-zA-Z0-9_.-]", "_", image_name)] = screenshot
 
         # Strip any malicious HTML from the description
         # pylint: disable=no-member
         description = nh3.clean(
-            self._content.description or "",
+            (self._content.description or "").replace("\n", "<br>"),
             tags=ALLOWED_TAGS,
             attributes=ALLOWED_ATTRIBUTES,
         )
@@ -153,15 +221,9 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
             html_table = ""
 
         img_tags = []
-        for msgid in images.keys():
-            img_tags.append(
-                f"""<div class="image">
-                    <img width="1000" src="cid:{msgid}">
-                </div>
-                """
-            )
-        img_tag = "".join(img_tags)
-        call_to_action = self._get_call_to_action()
+        for img_name in images.keys():
+            img_tags.append(f'<div class="image"><img src="cid:{img_name}"></div>')
+        img_tag = "\n".join(img_tags)
         body = textwrap.dedent(
             f"""
             <html>
@@ -182,16 +244,23 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
               <body>
                 <div>{description}</div>
                 <br>
-                <b><a href="{self._content.url}">{call_to_action}</a></b><p></p>
                 {html_table}
                 {img_tag}
               </body>
             </html>
             """
         )
-        csv_data = None
         if self._content.csv:
-            csv_data = {__("%(name)s.csv", name=self._name): self._content.csv}
+            csv_filename = self._get_csv_filename()
+            report_schedule = self._content.report_schedule
+            if report_schedule and (report_schedule.extra or {}).get(
+                "send_as_zip", True
+            ):
+                data_attachments[csv_filename.replace(".csv", ".zip")] = _zip_bytes(
+                    csv_filename, self._content.csv
+                )
+            else:
+                data_attachments[csv_filename] = self._content.csv
 
         pdf_data = None
         if self._content.pdf:
@@ -201,14 +270,17 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
             body=body,
             images=images,
             pdf=pdf_data,
-            data=csv_data,
+            data=data_attachments or None,
             header_data=self._content.header_data,
         )
 
     def _get_subject(self) -> str:
+        prefix = (current_app.config["EMAIL_REPORTS_SUBJECT_PREFIX"] or "").strip()
+        if not prefix:
+            return self._name
         return __(
             "%(prefix)s %(title)s",
-            prefix=current_app.config["EMAIL_REPORTS_SUBJECT_PREFIX"],
+            prefix=prefix,
             title=self._name,
         )
 

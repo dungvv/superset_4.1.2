@@ -226,3 +226,29 @@ def test_docx_content_disposition_keeps_unicode_name() -> None:
     assert "\n" not in header
     assert 'filename="Bao_cao_ngay_.docx"' in header
     assert "filename*=UTF-8''B%C3%A1o%20c%C3%A1o_" in header
+
+
+def test_default_word_grid_ignores_huge_client_indices() -> None:
+    import io
+
+    from docx import Document
+
+    from superset.dashboards.word_export import build_default_word_document
+
+    charts = [
+        {"image": _png_data_uri(), "row": 10**9, "col": 0},
+        {"image": _png_data_uri(), "row": 3, "col": "bad"},
+    ]
+    doc = Document(io.BytesIO(build_default_word_document(charts, "T")))
+    table = doc.tables[0]
+    assert len(table.rows) == 2
+    assert len(table.columns) == 1
+
+
+def test_report_cache_key_is_scoped_to_dashboard_and_user() -> None:
+    from superset.tasks.report_export import report_cache_key, report_cache_prefix
+
+    key = report_cache_key(7, 42, "abc", "pdf")
+    assert key.startswith(report_cache_prefix(7, 42))
+    assert not key.startswith(report_cache_prefix(7, 43))
+    assert not key.startswith(report_cache_prefix(70, 42))
