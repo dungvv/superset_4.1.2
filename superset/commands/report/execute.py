@@ -14,14 +14,18 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import calendar
 import logging
-from datetime import datetime, timedelta
-from typing import Any, Optional, Union
+from contextlib import contextmanager
+from copy import deepcopy
+from datetime import date, datetime, timedelta
+from typing import Any, cast, Iterator, Optional, Union
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from celery.exceptions import SoftTimeLimitExceeded
-from flask import current_app as app
+from flask import current_app as app, g
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand
@@ -73,15 +77,523 @@ from superset.reports.notifications.exceptions import (
 )
 from superset.tasks.utils import get_executor
 from superset.utils import json
-from superset.utils.core import HeaderDataType, override_user, recipients_string_to_list
+from superset.utils.core import (
+    FilterOperator,
+    HeaderDataType,
+    override_user,
+    recipients_string_to_list,
+)
 from superset.utils.csv import get_chart_csv_data, get_chart_dataframe
 from superset.utils.decorators import logs_context, transaction
-from superset.utils.pdf import build_pdf_from_screenshots
+from superset.utils.pdf import build_pdf_from_screenshots, get_pdf_decorations
 from superset.utils.screenshots import ChartScreenshot, DashboardScreenshot
 from superset.utils.slack import get_channels_with_search, SlackChannelTypes
+from superset.utils.sms import render_sms_content
 from superset.utils.urls import get_url_path
 
 logger = logging.getLogger(__name__)
+
+ALERT_TYPES = (ReportScheduleType.ALERT, ReportScheduleType.SMS_ALERT)
+
+
+def _build_send_now_time_range(as_of_date: str) -> str:
+    """Return a one-day TEMPORAL_RANGE value for the given YYYY-MM-DD date."""
+    day = datetime.strptime(as_of_date[:10], "%Y-%m-%d").date()
+    next_day = day + timedelta(days=1)
+    return f"{day.isoformat()} : {next_day.isoformat()}"
+
+
+def _is_relative_sql_clause(sql: str) -> bool:
+    """Detect chart SQL filters that pin data to 'today/yesterday' windows."""
+    text_sql = (sql or "").upper()
+    markers = (
+        "TRUNC(SYSDATE)",
+        "SYSDATE",
+        "CURRENT_DATE",
+        "CURRENT_TIMESTAMP",
+        "NOW()",
+        "GETDATE()",
+    )
+    return any(marker in text_sql for marker in markers)
+
+
+def _filter_keeps_for_send_now(flt: dict[str, Any], col: Optional[str]) -> bool:
+    """Keep non-temporal filters that are unrelated to the send-now date column."""
+    subject = str(flt.get("col") or flt.get("subject") or "").casefold()
+    op = flt.get("op") or flt.get("operator")
+    if col and subject == col.casefold():
+        return False
+    if op == FilterOperator.TEMPORAL_RANGE.value:
+        return False
+    sql_expr = flt.get("sqlExpression") or ""
+    if _is_relative_sql_clause(sql_expr):
+        return False
+    if col and col.casefold() in sql_expr.casefold():
+        return False
+    return True
+
+
+def _oracle_send_now_where(col: str, day: str) -> str:
+    """Oracle-safe one-day predicate using TO_DATE (avoids ORA-01861)."""
+    next_day = (
+        datetime.strptime(day, "%Y-%m-%d").date() + timedelta(days=1)
+    ).isoformat()
+    return (
+        f"TRUNC({col}) >= TO_DATE('{day}', 'YYYY-MM-DD') "
+        f"AND TRUNC({col}) < TO_DATE('{next_day}', 'YYYY-MM-DD')"
+    )
+
+
+def _sanitize_saved_dashboard_filters(
+    form_data: dict[str, Any], col: Optional[str]
+) -> None:
+    """
+    Drop date constraints that a chart inherited from dashboard native filters.
+
+    Charts edited from a dashboard are saved with the dashboard's filter state
+    in ``extra_form_data`` (e.g. report_date IN (...), time_range "Last day",
+    TRUNC(SYSDATE) SQL). The frontend merges it into every query, so together
+    with the Send now date it returns No data. Keep the non-date parts.
+    """
+    extra = form_data.get("extra_form_data")
+    if isinstance(extra, dict):
+        extra = dict(extra)
+        for key in (
+            "time_range",
+            "granularity_sqla",
+            "relative_start",
+            "relative_end",
+        ):
+            extra.pop(key, None)
+        extra["filters"] = [
+            flt
+            for flt in extra.get("filters") or []
+            if isinstance(flt, dict) and _filter_keeps_for_send_now(flt, col)
+        ]
+        extra["adhoc_filters"] = [
+            flt
+            for flt in extra.get("adhoc_filters") or []
+            if isinstance(flt, dict)
+            and _filter_keeps_for_send_now(
+                {
+                    "subject": flt.get("subject"),
+                    "operator": flt.get("operator"),
+                    "sqlExpression": flt.get("sqlExpression"),
+                },
+                col,
+            )
+        ]
+        for key in ("filters", "adhoc_filters"):
+            if not extra[key]:
+                extra.pop(key)
+        form_data["extra_form_data"] = extra
+
+    if isinstance(form_data.get("extra_filters"), list):
+        form_data["extra_filters"] = [
+            flt
+            for flt in form_data["extra_filters"]
+            if isinstance(flt, dict) and _filter_keeps_for_send_now(flt, col)
+        ]
+
+
+def _shift_month(day: date, months: int) -> date:
+    """Same day ``months`` away, clamped to month end (as the time filter does)."""
+    index = day.year * 12 + day.month - 1 + months
+    year, month = divmod(index, 12)
+    month += 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def build_send_now_template_params(as_of_date: str) -> dict[str, str]:
+    """
+    Date parameters the dashboard time filter (plugin-chart-time-filter) puts in
+    the URL for grain "day": month-to-date up to the day, compared with the same
+    span of the previous month. Datasets read them via url_param() / extras.
+    """
+    day = datetime.strptime(as_of_date[:10], "%Y-%m-%d").date()
+    cur_start = day.replace(day=1)
+    cmp_end = _shift_month(day, -1)
+    cmp_start = cmp_end.replace(day=1)
+
+    def time_range(start: date, end: date) -> str:
+        return f"{start.isoformat()} : {(end + timedelta(days=1)).isoformat()}"
+
+    return {
+        "time_grain": "day",
+        "grain_value": day.isoformat(),
+        "time_range": "|".join(
+            [
+                cur_start.isoformat(),
+                day.isoformat(),
+                cmp_start.isoformat(),
+                cmp_end.isoformat(),
+                "day",
+            ]
+        ),
+        "current_time_range": time_range(cur_start, day),
+        "comparison_time_range": time_range(cmp_start, cmp_end),
+        "current_start_date": cur_start.isoformat(),
+        "current_end_date": day.isoformat(),
+        "comparison_start_date": cmp_start.isoformat(),
+        "comparison_end_date": cmp_end.isoformat(),
+        "time_group": "day",
+    }
+
+
+# Template params that also travel as query extras (EXTRA_FORM_DATA override keys)
+_SEND_NOW_EXTRA_KEYS = (
+    "current_start_date",
+    "current_end_date",
+    "comparison_start_date",
+    "comparison_end_date",
+    "comparison_time_range",
+    "time_group",
+)
+
+
+def _send_now_extras(params: dict[str, str]) -> dict[str, str]:
+    extras = {key: params[key] for key in _SEND_NOW_EXTRA_KEYS}
+    extras["time_range_params"] = params["time_range"]
+    return extras
+
+
+def apply_send_now_template_params(
+    form_data: dict[str, Any], params: dict[str, str]
+) -> None:
+    """Set url_params / extra_form_data date params on a chart's form_data."""
+    url_params = form_data.get("url_params")
+    form_data["url_params"] = {
+        **(url_params if isinstance(url_params, dict) else {}),
+        **params,
+    }
+    extra = form_data.get("extra_form_data")
+    form_data["extra_form_data"] = {
+        **(extra if isinstance(extra, dict) else {}),
+        **_send_now_extras(params),
+    }
+
+
+def apply_send_now_template_params_to_query_context(
+    query_context: dict[str, Any], params: dict[str, str]
+) -> None:
+    """Same as apply_send_now_template_params, for a saved query_context."""
+    for query in query_context.get("queries") or []:
+        url_params = query.get("url_params")
+        query["url_params"] = {
+            **(url_params if isinstance(url_params, dict) else {}),
+            **params,
+        }
+        extras = query.get("extras")
+        query["extras"] = {
+            **(extras if isinstance(extras, dict) else {}),
+            **_send_now_extras(params),
+        }
+    form_data = query_context.get("form_data")
+    if isinstance(form_data, dict):
+        apply_send_now_template_params(form_data, params)
+
+
+def _chart_uses_date_template(chart: Any) -> bool:
+    """
+    True when the chart's dataset SQL takes its dates from the time filter
+    params (url_param('current_start_date'), {{ current_end_date }}, ...).
+    Such charts are driven by those params only: an extra one-day filter on
+    filter_date would cut month-to-date / total rows and return No data.
+    """
+    try:
+        sql = getattr(chart.datasource, "sql", None) or ""
+    except Exception:  # pylint: disable=broad-except
+        return False
+    return any(
+        marker in sql
+        for marker in (
+            "current_start_date",
+            "current_end_date",
+            "comparison_start_date",
+            "time_range_params",
+        )
+    )
+
+
+def apply_send_now_to_query_context(  # noqa: C901
+    query_context: dict[str, Any],
+    as_of_date: str,
+    filter_date: str,
+    backend: Optional[str] = None,
+) -> dict[str, Any]:
+    """
+    Force chart data to the selected as-of day.
+
+    Oracle: use extras.where with TO_DATE (TEMPORAL_RANGE often emits string
+    literals that raise ORA-01861). Other engines: TEMPORAL_RANGE.
+    Also strips relative SQL filters such as CREATE_DATE >= TRUNC(SYSDATE)-2.
+    """
+    import re
+
+    qc = deepcopy(query_context)
+    day = as_of_date[:10]
+    time_range = _build_send_now_time_range(day)
+    col = filter_date.strip()
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", col):
+        raise ValueError(f"Invalid filter_date column name: {col}")
+
+    is_oracle = (backend or "").lower() == "oracle"
+    oracle_where = _oracle_send_now_where(col, day) if is_oracle else None
+
+    date_filter_temporal = {
+        "col": col,
+        "op": FilterOperator.TEMPORAL_RANGE.value,
+        "val": time_range,
+    }
+
+    for query in qc.get("queries") or []:
+        existing = query.get("filters") or []
+        filters = [flt for flt in existing if _filter_keeps_for_send_now(flt, col)]
+        if not is_oracle:
+            filters.append(date_filter_temporal)
+        query["filters"] = filters
+
+        if is_oracle:
+            # Avoid engine temporal path that emits 'YYYY-MM-DD HH:MI:SS.FF'
+            # string literals without TO_DATE.
+            query.pop("time_range", None)
+            query.pop("granularity", None)
+            query["from_dttm"] = None
+            query["to_dttm"] = None
+        else:
+            query["time_range"] = time_range
+            query["granularity"] = col
+
+        extras = query.get("extras") or {}
+        if not isinstance(extras, dict):
+            extras = {}
+        else:
+            extras = dict(extras)
+        extras.pop("relative_start", None)
+        extras.pop("relative_end", None)
+        existing_where = (extras.get("where") or "").strip()
+        if existing_where and (
+            _is_relative_sql_clause(existing_where)
+            or col.casefold() in existing_where.casefold()
+        ):
+            existing_where = ""
+        if oracle_where:
+            extras["where"] = (
+                f"({existing_where}) AND ({oracle_where})"
+                if existing_where
+                else oracle_where
+            )
+        else:
+            extras["where"] = existing_where
+        query["extras"] = extras
+
+    form_data = qc.get("form_data") or {}
+    if not isinstance(form_data, dict):
+        form_data = {}
+    else:
+        form_data = dict(form_data)
+
+    adhoc_filters = []
+    for flt in form_data.get("adhoc_filters") or []:
+        if not isinstance(flt, dict):
+            continue
+        mapped = {
+            "col": flt.get("subject"),
+            "op": flt.get("operator"),
+            "subject": flt.get("subject"),
+            "operator": flt.get("operator"),
+            "sqlExpression": flt.get("sqlExpression"),
+        }
+        if _filter_keeps_for_send_now(mapped, col):
+            adhoc_filters.append(flt)
+
+    if is_oracle and oracle_where:
+        adhoc_filters.append(
+            {
+                "clause": "WHERE",
+                "expressionType": "SQL",
+                "sqlExpression": oracle_where,
+                "filterOptionName": f"send_now_oracle_{col}",
+                "isExtra": False,
+                "isNew": False,
+            }
+        )
+    else:
+        adhoc_filters.append(
+            {
+                "clause": "WHERE",
+                "expressionType": "SIMPLE",
+                "operator": FilterOperator.TEMPORAL_RANGE.value,
+                "operatorId": FilterOperator.TEMPORAL_RANGE.value,
+                "subject": col,
+                "comparator": time_range,
+                "filterOptionName": f"send_now_{col}",
+                "isExtra": False,
+                "isNew": False,
+            }
+        )
+    form_data["adhoc_filters"] = adhoc_filters
+    if is_oracle:
+        form_data.pop("time_range", None)
+        form_data.pop("granularity_sqla", None)
+    else:
+        form_data["time_range"] = time_range
+        form_data["granularity_sqla"] = col
+    form_data.pop("relative_start", None)
+    form_data.pop("relative_end", None)
+    _sanitize_saved_dashboard_filters(form_data, col)
+    qc["form_data"] = form_data
+    qc["force"] = True
+    return qc
+
+
+def apply_send_now_to_chart_params(
+    params: dict[str, Any],
+    as_of_date: str,
+    filter_date: str,
+    backend: Optional[str] = None,
+) -> dict[str, Any]:
+    """Rewrite a chart's saved params (form_data) for Send now."""
+    qc = apply_send_now_to_query_context(
+        {"queries": [{}], "form_data": deepcopy(params)},
+        as_of_date,
+        filter_date,
+        backend=backend,
+    )
+    form_data = qc.get("form_data")
+    return form_data if isinstance(form_data, dict) else params
+
+
+def _chart_db_backend(chart: Any) -> str:
+    """Best-effort database backend for a Slice; default oracle-safe."""
+    try:
+        datasource = chart.datasource
+        if datasource is not None and getattr(datasource, "database", None):
+            backend = datasource.database.backend
+            if backend:
+                return str(backend)
+    except Exception:  # pylint: disable=broad-except
+        logger.debug("Could not read the chart's database backend", exc_info=True)
+    return "oracle"
+
+
+def _chart_has_column(chart: Any, col: str) -> bool:
+    """True when the chart's datasource exposes a column named ``col``."""
+    try:
+        columns = getattr(chart.datasource, "columns", None) or []
+    except Exception:  # pylint: disable=broad-except
+        return False
+    target = col.casefold()
+    return any(
+        (getattr(column, "column_name", None) or "").casefold() == target
+        for column in columns
+    )
+
+
+def _chart_default_dttm_column(chart: Any) -> Optional[str]:
+    """The dataset's "Default datetime" column, when it is a temporal column."""
+    try:
+        datasource = chart.datasource
+        name = getattr(datasource, "main_dttm_col", None)
+        columns = getattr(datasource, "columns", None) or []
+    except Exception:  # pylint: disable=broad-except
+        return None
+    if not name:
+        return None
+    for column in columns:
+        if (getattr(column, "column_name", None) or "") == name and getattr(
+            column, "is_dttm", False
+        ):
+            return name
+    return None
+
+
+def _native_filters_on_column(
+    metadata: dict[str, Any], cols: set[str]
+) -> list[dict[str, Any]]:
+    """Non-time native filters whose target column is a send-now date column."""
+    cols = {col.casefold() for col in cols}
+    matched = []
+    for native_filter in metadata.get("native_filter_configuration") or []:
+        if not isinstance(native_filter, dict) or not native_filter.get("id"):
+            continue
+        if native_filter.get("filterType") == "filter_time":
+            continue
+        for target in native_filter.get("targets") or []:
+            if not isinstance(target, dict):
+                continue
+            column = target.get("column")
+            if not isinstance(column, dict):
+                continue
+            name = column.get("name") or column.get("column_name") or ""
+            if name.casefold() in cols:
+                matched.append(native_filter)
+                break
+    return matched
+
+
+def enforce_send_now_on_query_context(
+    query_context: Any,
+    as_of_date: str,
+    filter_date: str,
+    backend: Optional[str] = None,
+) -> None:
+    """
+    Re-apply send-now constraints after ChartDataQueryContextSchema.load().
+    """
+    from superset.common.utils.time_range_utils import get_since_until_from_time_range
+
+    day = as_of_date[:10]
+    time_range = _build_send_now_time_range(day)
+    col = filter_date.strip()
+    is_oracle = (backend or "").lower() == "oracle"
+    oracle_where = _oracle_send_now_where(col, day) if is_oracle else None
+    from_dttm, to_dttm = get_since_until_from_time_range(time_range)
+
+    query_context.force = True
+    for query_object in query_context.queries:
+        filters = [
+            flt
+            for flt in (query_object.filter or [])
+            if _filter_keeps_for_send_now(flt, col)
+        ]
+        if is_oracle:
+            query_object.time_range = None
+            query_object.from_dttm = None
+            query_object.to_dttm = None
+            query_object.granularity = None
+        else:
+            query_object.time_range = time_range
+            query_object.from_dttm = from_dttm
+            query_object.to_dttm = to_dttm
+            query_object.granularity = col
+            filters.append(
+                {
+                    "col": col,
+                    "op": FilterOperator.TEMPORAL_RANGE.value,
+                    "val": time_range,
+                }
+            )
+        query_object.filter = filters
+
+        extras = dict(query_object.extras or {})
+        existing_where = (extras.get("where") or "").strip()
+        if existing_where and (
+            _is_relative_sql_clause(existing_where)
+            or col.casefold() in existing_where.casefold()
+        ):
+            existing_where = ""
+        if oracle_where:
+            extras["where"] = (
+                f"({existing_where}) AND ({oracle_where})"
+                if existing_where
+                else oracle_where
+            )
+        else:
+            extras["where"] = existing_where
+        extras.pop("relative_start", None)
+        extras.pop("relative_end", None)
+        query_object.extras = extras
 
 
 class BaseReportState:
@@ -94,12 +606,387 @@ class BaseReportState:
         report_schedule: ReportSchedule,
         scheduled_dttm: datetime,
         execution_id: UUID,
+        as_of_date: Optional[str] = None,
+        filter_date: Optional[str] = None,
     ) -> None:
         self._report_schedule = report_schedule
         self._scheduled_dttm = scheduled_dttm
         self._start_dttm = datetime.utcnow()
         self._execution_id = execution_id
         self._filter_warnings: list[str] = []
+
+        # Prefer explicit Celery kwargs; fall back to extra.send_now only for
+        # the execution Send now queued (same task id). Scheduled runs have
+        # other task ids, so they never pick up an old Send now date.
+        extra_any: dict[str, Any] = (
+            cast(dict[str, Any], report_schedule.extra)
+            if isinstance(report_schedule.extra, dict)
+            else {}
+        )
+        send_now: dict[str, Any] = extra_any.get("send_now") or {}
+        if str(send_now.get("task_id") or "") != str(execution_id):
+            send_now = {}
+        # a Send now of an SMS alert goes through the grace period
+        self._is_send_now = bool(send_now)
+        self._as_of_date = as_of_date or send_now.get("as_of_date")
+        self._filter_date = filter_date or send_now.get("filter_date")
+        if isinstance(self._as_of_date, str):
+            self._as_of_date = self._as_of_date.strip() or None
+        if isinstance(self._filter_date, str):
+            self._filter_date = self._filter_date.strip() or None
+
+    def _has_send_now_override(self) -> bool:
+        # Dashboards resolve the date column per chart, so filter_date is
+        # optional there; chart reports still need it.
+        if not self._as_of_date:
+            return False
+        return bool(self._filter_date or self._report_schedule.dashboard)
+
+    def _send_now_date_column(self, chart: Any) -> Optional[str]:
+        """
+        Date column used for this chart's one-day filter: the typed
+        filter_date when the chart's dataset has it, otherwise the dataset's
+        "Default datetime" column. None when neither applies.
+        """
+        if self._filter_date and _chart_has_column(chart, self._filter_date):
+            return self._filter_date.strip()
+        return _chart_default_dttm_column(chart)
+
+    def _send_now_explore_form_data(self) -> dict[str, Any]:
+        form_data: dict[str, Any] = {"slice_id": self._report_schedule.chart_id}
+        chart = self._report_schedule.chart
+        if chart and chart.params:
+            try:
+                saved = json.loads(chart.params)
+                if isinstance(saved, dict):
+                    form_data.update(saved)
+                    form_data["slice_id"] = self._report_schedule.chart_id
+            except (TypeError, json.JSONDecodeError):
+                pass
+        if not self._has_send_now_override():
+            return form_data
+        assert self._as_of_date
+        assert self._filter_date
+        col = self._filter_date
+        template_params = build_send_now_template_params(self._as_of_date)
+        if chart and not self._send_now_uses_date_filter(chart):
+            _sanitize_saved_dashboard_filters(form_data, col)
+            apply_send_now_template_params(form_data, template_params)
+            return form_data
+        time_range = _build_send_now_time_range(self._as_of_date)
+        adhoc_filters = []
+        for flt in form_data.get("adhoc_filters") or []:
+            if not isinstance(flt, dict):
+                continue
+            mapped = {
+                "col": flt.get("subject"),
+                "op": flt.get("operator"),
+                "subject": flt.get("subject"),
+                "operator": flt.get("operator"),
+                "sqlExpression": flt.get("sqlExpression"),
+            }
+            if _filter_keeps_for_send_now(mapped, col):
+                adhoc_filters.append(flt)
+        adhoc_filters.append(
+            {
+                "clause": "WHERE",
+                "expressionType": "SIMPLE",
+                "operator": FilterOperator.TEMPORAL_RANGE.value,
+                "operatorId": FilterOperator.TEMPORAL_RANGE.value,
+                "subject": col,
+                "comparator": time_range,
+                "filterOptionName": f"send_now_{col}",
+            }
+        )
+        form_data["adhoc_filters"] = adhoc_filters
+        form_data["time_range"] = time_range
+        form_data["granularity_sqla"] = col
+        form_data.pop("relative_start", None)
+        form_data.pop("relative_end", None)
+        _sanitize_saved_dashboard_filters(form_data, col)
+        apply_send_now_template_params(form_data, template_params)
+        return form_data
+
+    def _run_chart_data_with_send_now(  # noqa: C901
+        self,
+        result_format: ChartDataResultFormat,
+    ) -> dict[str, Any]:
+        """Execute chart query in-process with Send now date override."""
+        from superset.charts.post_processing import apply_post_process
+        from superset.charts.schemas import ChartDataQueryContextSchema
+        from superset.commands.chart.data.get_data_command import ChartDataCommand
+
+        chart = self._report_schedule.chart
+        if not chart or not chart.query_context:
+            raise ReportScheduleCsvFailedError(
+                "Chart has no query context saved. Please open and save the chart."
+            )
+        assert self._as_of_date
+        assert self._filter_date
+        backend = None
+        try:
+            datasource = chart.datasource
+            if datasource is not None and getattr(datasource, "database", None):
+                backend = datasource.database.backend
+        except Exception:  # pylint: disable=broad-except
+            backend = None
+        # Product datasets are Oracle; default to oracle-safe path when unknown
+        if not backend:
+            backend = "oracle"
+            logger.info(
+                "Send now: datasource backend unknown, "
+                "defaulting to oracle-safe filters"
+            )
+
+        use_date_filter = self._send_now_uses_date_filter(chart)
+        qc_dict = json.loads(chart.query_context)
+        if use_date_filter:
+            qc_dict = apply_send_now_to_query_context(
+                qc_dict,
+                self._as_of_date,
+                self._filter_date,
+                backend=backend,
+            )
+        elif isinstance(qc_dict.get("form_data"), dict):
+            _sanitize_saved_dashboard_filters(
+                qc_dict["form_data"], self._filter_date.strip()
+            )
+        apply_send_now_template_params_to_query_context(
+            qc_dict, build_send_now_template_params(self._as_of_date)
+        )
+        qc_dict["result_format"] = result_format
+        qc_dict["result_type"] = ChartDataResultType.POST_PROCESSED
+        qc_dict["force"] = True
+
+        query_context = ChartDataQueryContextSchema().load(qc_dict)
+        if use_date_filter:
+            enforce_send_now_on_query_context(
+                query_context,
+                self._as_of_date,
+                self._filter_date,
+                backend=backend,
+            )
+        command = ChartDataCommand(query_context)
+        command.validate()
+        # url_param() reads url_params from g.form_data when there is no
+        # request (Celery), so datasets see the Send now dates.
+        had_form_data = hasattr(g, "form_data")
+        previous_form_data = getattr(g, "form_data", None)
+        g.form_data = deepcopy(qc_dict)
+        try:
+            result = command.run()
+        finally:
+            if had_form_data:
+                g.form_data = previous_form_data
+            else:
+                g.pop("form_data", None)
+
+        # Log generated SQL so we can verify the date filter landed
+        for idx, query in enumerate(result.get("queries") or []):
+            logger.info(
+                "Send now query[%s] as_of=%s filter_date=%s sql=%s",
+                idx,
+                self._as_of_date,
+                self._filter_date,
+                (query.get("query") or "")[:2000],
+            )
+
+        try:
+            form_data = json.loads(chart.params) if chart.params else {}
+        except (TypeError, json.JSONDecodeError):
+            form_data = {}
+        if not isinstance(form_data, dict):
+            form_data = {}
+        form_data.update(qc_dict.get("form_data") or {})
+        result = apply_post_process(result, form_data, query_context.datasource)
+        return result
+
+    def _send_now_uses_date_filter(self, chart: Any) -> bool:
+        """
+        Whether Send now adds the one-day date filter to this chart.
+        Charts whose dataset takes dates from the time filter params get those
+        params instead (see _chart_uses_date_template).
+        """
+        return bool(
+            self._send_now_date_column(chart)
+        ) and not _chart_uses_date_template(chart)
+
+    def _send_now_patch_chart(self, chart: Any) -> tuple[Optional[str], str]:  # noqa: C901
+        """
+        Return Send now versions of (query_context, params) for one chart:
+        the as-of date as time filter params (url_params / extras) for every
+        chart, plus the one-day filter_date filter where it applies.
+        """
+        assert self._as_of_date
+        col = self._send_now_date_column(chart)
+        template_params = build_send_now_template_params(self._as_of_date)
+        use_date_filter = self._send_now_uses_date_filter(chart)
+        backend = _chart_db_backend(chart)
+
+        query_context: Optional[str] = chart.query_context
+        patched_form_data: Optional[dict[str, Any]] = None
+        if chart.query_context:
+            try:
+                qc_dict = json.loads(chart.query_context)
+                if isinstance(qc_dict, dict):
+                    if use_date_filter:
+                        assert col
+                        qc_dict = apply_send_now_to_query_context(
+                            qc_dict,
+                            self._as_of_date,
+                            col,
+                            backend=backend,
+                        )
+                        if isinstance(qc_dict.get("form_data"), dict):
+                            patched_form_data = qc_dict["form_data"]
+                    elif isinstance(qc_dict.get("form_data"), dict):
+                        _sanitize_saved_dashboard_filters(qc_dict["form_data"], col)
+                    apply_send_now_template_params_to_query_context(
+                        qc_dict, template_params
+                    )
+                    qc_dict["force"] = True
+                    query_context = json.dumps(qc_dict)
+            except (TypeError, json.JSONDecodeError, ValueError) as ex:
+                logger.warning(
+                    "Send now: skip query_context patch slice_id=%s: %s",
+                    chart.id,
+                    ex,
+                )
+
+        try:
+            params = json.loads(chart.params) if chart.params else {}
+        except (TypeError, json.JSONDecodeError):
+            params = {}
+        if not isinstance(params, dict):
+            params = {}
+
+        if use_date_filter and patched_form_data is not None:
+            params["adhoc_filters"] = patched_form_data.get("adhoc_filters", [])
+            for key in ("time_range", "granularity_sqla"):
+                if key in patched_form_data:
+                    params[key] = patched_form_data[key]
+                else:
+                    params.pop(key, None)
+            params.pop("relative_start", None)
+            params.pop("relative_end", None)
+        elif use_date_filter:
+            assert col
+            try:
+                params = apply_send_now_to_chart_params(
+                    params,
+                    self._as_of_date,
+                    col,
+                    backend=backend,
+                )
+            except ValueError as ex:
+                logger.warning(
+                    "Send now: skip params date filter slice_id=%s: %s",
+                    chart.id,
+                    ex,
+                )
+        _sanitize_saved_dashboard_filters(params, col)
+        apply_send_now_template_params(params, template_params)
+        params["force"] = True
+
+        logger.info(
+            "Send now chart patched: slice_id=%s backend=%s date_column=%s "
+            "date_filter=%s date_template=%s adhoc_filters=%s url_params=%s",
+            chart.id,
+            backend,
+            col,
+            use_date_filter,
+            _chart_uses_date_template(chart),
+            params.get("adhoc_filters"),
+            params.get("url_params"),
+        )
+        return query_context, json.dumps(params)
+
+    @contextmanager
+    def _temporary_chart_query_context(self) -> Iterator[None]:
+        """
+        Temporarily rewrite chart.query_context/params for Send now.
+        Restores the originals afterwards so cron stays unchanged.
+        """
+        chart = self._report_schedule.chart
+        if not chart or not self._has_send_now_override():
+            yield
+            return
+
+        original_qc = chart.query_context
+        original_params = chart.params
+        try:
+            chart.query_context, chart.params = self._send_now_patch_chart(chart)
+            db.session.commit()
+            logger.info(
+                "Send now override applied: report=%s as_of=%s filter_date=%s",
+                self._report_schedule.id,
+                self._as_of_date,
+                self._filter_date,
+            )
+            yield
+        finally:
+            chart.query_context = original_qc
+            chart.params = original_params
+            db.session.commit()
+
+    @contextmanager
+    def _temporary_dashboard_charts_send_now(self) -> Iterator[None]:
+        """
+        Temporarily rewrite every dashboard chart's params/query_context so
+        Selenium screenshots honor Send now (permalink state alone is not
+        enough — charts load their own saved filters and date params).
+        Restores originals afterwards so scheduled runs stay unchanged.
+        """
+        dashboard = self._report_schedule.dashboard
+        if not dashboard or not self._has_send_now_override():
+            yield
+            return
+
+        assert self._as_of_date
+        slices = list(dashboard.slices or [])
+        date_columns = {col for col in map(self._send_now_date_column, slices) if col}
+        originals: list[tuple[Any, Optional[str], Optional[str]]] = [
+            (chart, chart.query_context, chart.params) for chart in slices
+        ]
+        original_metadata = dashboard.json_metadata
+        try:
+            # Native filters on the date column are cleared in the permalink
+            # dataMask (see _build_send_now_dashboard_state). A "required" filter
+            # (enableEmptyFilter) would turn that empty value into 1 = 0 and a
+            # defaultToFirstItem filter would pick another date, so relax both.
+            try:
+                metadata = json.loads(original_metadata or "{}")
+            except (TypeError, json.JSONDecodeError):
+                metadata = {}
+            date_filters = _native_filters_on_column(metadata, date_columns)
+            for native_filter in date_filters:
+                control_values = dict(native_filter.get("controlValues") or {})
+                control_values["enableEmptyFilter"] = False
+                control_values["defaultToFirstItem"] = False
+                native_filter["controlValues"] = control_values
+            if date_filters:
+                dashboard.json_metadata = json.dumps(metadata)
+
+            for chart in slices:
+                chart.query_context, chart.params = self._send_now_patch_chart(chart)
+
+            db.session.commit()
+            logger.info(
+                "Send now dashboard charts patched: report=%s dashboard=%s "
+                "as_of=%s filter_date=%s charts=%s",
+                self._report_schedule.id,
+                dashboard.id,
+                self._as_of_date,
+                self._filter_date,
+                len(slices),
+            )
+            yield
+        finally:
+            for chart, original_qc, original_params in originals:
+                chart.query_context = original_qc
+                chart.params = original_params
+            dashboard.json_metadata = original_metadata
+            db.session.commit()
 
     def update_report_schedule_and_log(
         self,
@@ -208,14 +1095,238 @@ class BaseReportState:
                 "during execution"
             ) from ex
 
+    def _build_send_now_dashboard_state(self) -> dict[str, Any]:  # noqa: C901
+        """
+        Build permalink state so dashboard screenshots apply the Send now date
+        via native filters that target filter_date (or global time filters).
+
+        Oracle: avoid TEMPORAL_RANGE / time_range in dataMask (ORA-01861);
+        clear global time filters and inject TO_DATE via adhoc SQL instead.
+        Chart params are also temporarily patched in
+        _temporary_dashboard_charts_send_now.
+        """
+        assert self._as_of_date
+        dashboard = self._report_schedule.dashboard
+        day = self._as_of_date[:10]
+        time_range = _build_send_now_time_range(day)
+        date_columns = {
+            col.casefold()
+            for col in map(self._send_now_date_column, dashboard.slices or [])
+            if col
+        }
+        col = ", ".join(sorted(date_columns))
+
+        is_oracle = False
+        try:
+            for chart in dashboard.slices or []:
+                if _chart_db_backend(chart).lower() == "oracle":
+                    is_oracle = True
+                    break
+        except Exception:  # pylint: disable=broad-except
+            is_oracle = True
+
+        base_state: dict[str, Any] = {}
+        existing = (self._report_schedule.extra or {}).get("dashboard")
+        if isinstance(existing, dict):
+            base_state = dict(existing)
+
+        data_mask: dict[str, Any] = dict(base_state.get("dataMask") or {})
+
+        try:
+            metadata = json.loads(dashboard.json_metadata or "{}")
+        except (TypeError, json.JSONDecodeError):
+            metadata = {}
+
+        native_filters = metadata.get("native_filter_configuration") or []
+        matched = 0
+
+        for native_filter in native_filters:
+            if not isinstance(native_filter, dict):
+                continue
+            filter_id = native_filter.get("id")
+            if not filter_id:
+                continue
+            filter_type = native_filter.get("filterType") or ""
+            targets = native_filter.get("targets") or []
+
+            # Global dashboard time filter
+            if filter_type == "filter_time":
+                if is_oracle:
+                    # Clear so it doesn't emit Oracle-unsafe temporal literals;
+                    # chart-level TO_DATE patch supplies the date window.
+                    data_mask[filter_id] = {
+                        "id": filter_id,
+                        "extraFormData": {},
+                        "filterState": {"value": None},
+                    }
+                else:
+                    data_mask[filter_id] = {
+                        "id": filter_id,
+                        "extraFormData": {"time_range": time_range},
+                        "filterState": {"value": time_range},
+                    }
+                matched += 1
+                continue
+
+            # Filters bound to the send-now date column (select/range/...).
+            # Their plugins rebuild extraFormData from filterState.value on
+            # mount, so a time-range string here becomes
+            # "col IN ('YYYY-MM-DD : YYYY-MM-DD')" and every chart shows
+            # No data. Clear them; the chart params patch applies the date.
+            for target in targets:
+                if not isinstance(target, dict):
+                    continue
+                column = target.get("column") or {}
+                if not isinstance(column, dict):
+                    continue
+                col_name = column.get("name") or column.get("column_name") or ""
+                if col_name.casefold() not in date_columns:
+                    continue
+                data_mask[filter_id] = {
+                    "id": filter_id,
+                    "extraFormData": {},
+                    "filterState": {"value": None},
+                }
+                matched += 1
+                break
+
+        if matched == 0:
+            logger.warning(
+                "Send now dashboard: no native filter matched column '%s' "
+                "on dashboard_id=%s (filters=%s). Chart params patch still applied.",
+                col,
+                dashboard.id if dashboard else None,
+                [
+                    {
+                        "id": nf.get("id"),
+                        "type": nf.get("filterType"),
+                        "targets": nf.get("targets"),
+                    }
+                    for nf in native_filters
+                    if isinstance(nf, dict)
+                ],
+            )
+        else:
+            logger.info(
+                "Send now dashboard override: report=%s dashboard=%s "
+                "as_of=%s filter_date=%s matched_filters=%s oracle=%s",
+                self._report_schedule.id,
+                dashboard.id if dashboard else None,
+                self._as_of_date,
+                col,
+                matched,
+                is_oracle,
+            )
+        # Full picture for debugging "No data": every native filter and the
+        # dataMask the screenshot browser will start from.
+        logger.info(
+            "Send now dashboard filters: report=%s native_filters=%s data_mask=%s",
+            self._report_schedule.id,
+            [
+                {
+                    "id": nf.get("id"),
+                    "type": nf.get("filterType"),
+                    "targets": nf.get("targets"),
+                    "controlValues": nf.get("controlValues"),
+                    "defaultDataMask": nf.get("defaultDataMask"),
+                }
+                for nf in native_filters
+                if isinstance(nf, dict)
+            ],
+            data_mask,
+        )
+
+        # The dashboard time filter (plugin-chart-time-filter) reads its date
+        # from these URL params; when any is missing it resets to *today* and
+        # reloads, so the screenshot would ignore the Send now date. Datasets
+        # also read them via url_param().
+        template_params = build_send_now_template_params(day)
+        url_params = [
+            param
+            for param in base_state.get("urlParams") or []
+            if param and param[0] not in template_params and param[0] != "force"
+        ]
+        url_params.extend(template_params.items())
+        # Ensure force refresh so screenshot isn't served from stale cache
+        url_params.append(("force", "true"))
+
+        return {
+            **base_state,
+            "dataMask": data_mask,
+            "urlParams": url_params,
+        }
+
+    def _get_dashboard_tab_paths(self) -> list[list[str]]:  # noqa: C901
+        """
+        One image per tab: the tabs picked in the report config
+        (extra.dashboard_tabs), or every tab of the dashboard when none is
+        picked. Each tab is returned as the activeTabs path needed to open it:
+        parent tabs first, the tab last. Nested tabs are captured through their
+        innermost tabs, since opening one also renders the content of the tabs
+        around it; picking a tab that has nested tabs captures all of them.
+        Picked tabs that no longer exist are ignored. An empty list means the
+        dashboard has no tabs and is rendered as it opens by default.
+        """
+        dashboard = self._report_schedule.dashboard
+        if not dashboard:
+            return []
+        try:
+            position = json.loads(dashboard.position_json or "{}")
+        except (TypeError, json.JSONDecodeError):
+            position = {}
+        if not isinstance(position, dict):
+            return []
+
+        def has_tab_below(node_id: str, seen: set[str]) -> bool:
+            node = position.get(node_id)
+            if not isinstance(node, dict) or node_id in seen:
+                return False
+            seen.add(node_id)
+            return any(
+                (position.get(child) or {}).get("type") == "TAB"
+                or has_tab_below(child, seen)
+                for child in node.get("children") or []
+            )
+
+        paths: list[list[str]] = []
+
+        def walk(node_id: str, tab_path: list[str], seen: set[str]) -> None:
+            node = position.get(node_id)
+            if not isinstance(node, dict) or node_id in seen:
+                return
+            seen = seen | {node_id}
+            if node.get("type") == "TAB":
+                tab_path = [*tab_path, node_id]
+                if not has_tab_below(node_id, set()):
+                    paths.append(tab_path)
+                    return
+            for child in node.get("children") or []:
+                walk(child, tab_path, seen)
+
+        walk("ROOT_ID", [], set())
+
+        picked = (self._report_schedule.extra or {}).get("dashboard_tabs") or []
+        selected = [path for path in paths if set(path) & set(picked)]
+        if picked and not selected:
+            logger.warning(
+                "Report %s: none of the tabs %s exist on dashboard %s, "
+                "capturing every tab",
+                self._report_schedule.id,
+                picked,
+                dashboard.id,
+            )
+        return selected or paths
+
     def _get_url(
         self,
         user_friendly: bool = False,
         result_format: Optional[ChartDataResultFormat] = None,
+        active_tabs: Optional[list[str]] = None,
         **kwargs: Any,
     ) -> str:
         """
-        Get the url for this report schedule: chart or dashboard
+        Get the url for this report schedule: chart or dashboard.
+        active_tabs opens the dashboard on those tabs (see _get_dashboard_tab_paths)
         """
         force = "true" if self._report_schedule.force_screenshot else "false"
         if self._report_schedule.chart:
@@ -230,13 +1341,46 @@ class BaseReportState:
                     type=ChartDataResultType.POST_PROCESSED.value,
                     force=force,
                 )
+            if self._has_send_now_override():
+                assert self._as_of_date
+                # Same date params the dashboard time filter puts in the URL
+                kwargs = {
+                    **build_send_now_template_params(self._as_of_date),
+                    **kwargs,
+                }
             return get_url_path(
                 "ExploreView.root",
                 user_friendly=user_friendly,
-                form_data=json.dumps({"slice_id": self._report_schedule.chart_id}),
+                form_data=json.dumps(self._send_now_explore_form_data()),
                 force=force,
                 **kwargs,
             )
+
+        # Send now: render dashboard via permalink with injected date filters
+        if self._has_send_now_override() and self._report_schedule.dashboard:
+            state = self._build_send_now_dashboard_state()
+            if active_tabs:
+                state["activeTabs"] = active_tabs
+            permalink_key = CreateDashboardPermalinkCommand(
+                dashboard_id=str(self._report_schedule.dashboard.uuid),
+                state=cast(DashboardPermalinkState, state),
+            ).run()
+            return get_url_path("Superset.dashboard_permalink", key=permalink_key)
+
+        # Render the dashboard on the tabs picked in the report config
+        if active_tabs:
+            permalink_key = CreateDashboardPermalinkCommand(
+                dashboard_id=str(self._report_schedule.dashboard.uuid),
+                state=cast(
+                    DashboardPermalinkState,
+                    {
+                        **(self._report_schedule.extra.get("dashboard") or {}),
+                        "activeTabs": active_tabs,
+                    },
+                ),
+            ).run()
+            return get_url_path("Superset.dashboard_permalink", key=permalink_key)
+
         # If we need to render dashboard in a specific state, use stateful permalink
         if (
             dashboard_state := self._report_schedule.extra.get("dashboard")
@@ -377,93 +1521,176 @@ class BaseReportState:
         Get chart or dashboard screenshots
         :raises: ReportScheduleScreenshotFailedError
         """
-        start_time = datetime.utcnow()
-
-        _, username = get_executor(
-            executors=app.config["ALERT_REPORTS_EXECUTORS"],
-            model=self._report_schedule,
-        )
-        user = security_manager.find_user(username)
-
-        max_width = app.config["ALERT_REPORTS_MAX_CUSTOM_SCREENSHOT_WIDTH"]
-
-        if self._report_schedule.chart:
-            url = self._get_url()
-
-            window_width, window_height = app.config["WEBDRIVER_WINDOW"]["slice"]
-            width = min(max_width, self._report_schedule.custom_width or window_width)
-            height = self._report_schedule.custom_height or window_height
-            window_size = (width, height)
-
-            screenshots: list[Union[ChartScreenshot, DashboardScreenshot]] = [
-                ChartScreenshot(
-                    url,
-                    self._report_schedule.chart.digest,
-                    window_size=window_size,
-                    thumb_size=app.config["WEBDRIVER_WINDOW"]["slice"],
-                )
-            ]
-        else:
-            urls = self.get_dashboard_urls()
-            window_width, window_height = app.config["WEBDRIVER_WINDOW"]["dashboard"]
-            width = min(max_width, self._report_schedule.custom_width or window_width)
-            height = self._report_schedule.custom_height or window_height
-            window_size = (width, height)
-
-            screenshots = [
-                DashboardScreenshot(
-                    url,
-                    self._report_schedule.dashboard.digest,
-                    window_size=window_size,
-                    thumb_size=app.config["WEBDRIVER_WINDOW"]["dashboard"],
-                )
-                for url in urls
-            ]
-        try:
-            imges = []
-            for screenshot in screenshots:
-                if imge := screenshot.get_screenshot(user=user):
-                    imges.append(imge)
-            elapsed_seconds = (datetime.utcnow() - start_time).total_seconds()
+        if self._has_send_now_override() and self._report_schedule.dashboard:
             logger.info(
-                "Screenshot capture took %.2fs - execution_id: %s",
-                elapsed_seconds,
-                self._execution_id,
+                "Send now dashboard screenshot: report_id=%s as_of=%s filter_date=%s",
+                self._report_schedule.id,
+                self._as_of_date,
+                self._filter_date,
             )
-        except SoftTimeLimitExceeded as ex:
-            elapsed_seconds = (datetime.utcnow() - start_time).total_seconds()
-            logger.warning(
-                "Screenshot timeout after %.2fs - execution_id: %s",
-                elapsed_seconds,
-                self._execution_id,
-            )
-            raise ReportScheduleScreenshotTimeout() from ex
-        except Exception as ex:
-            elapsed_seconds = (datetime.utcnow() - start_time).total_seconds()
-            logger.error(
-                "Screenshot failed after %.2fs - execution_id: %s",
-                elapsed_seconds,
-                self._execution_id,
-            )
-            raise ReportScheduleScreenshotFailedError(
-                f"Failed taking a screenshot {str(ex)}"
-            ) from ex
-        if not imges:
-            raise ReportScheduleScreenshotFailedError()
-        return imges
 
-    def _get_pdf(self) -> bytes:
+        start_time = datetime.utcnow()
+        with self._temporary_chart_query_context():
+            with self._temporary_dashboard_charts_send_now():
+                _, username = get_executor(
+                    executors=app.config["ALERT_REPORTS_EXECUTORS"],
+                    model=self._report_schedule,
+                )
+                user = security_manager.find_user(username)
+                max_width = app.config["ALERT_REPORTS_MAX_CUSTOM_SCREENSHOT_WIDTH"]
+
+                screenshots: list[Union[ChartScreenshot, DashboardScreenshot]]
+                if self._report_schedule.chart:
+                    window_width, window_height = app.config["WEBDRIVER_WINDOW"][
+                        "slice"
+                    ]
+                    window_size = (
+                        min(
+                            max_width,
+                            self._report_schedule.custom_width or window_width,
+                        ),
+                        self._report_schedule.custom_height or window_height,
+                    )
+                    screenshots = [
+                        ChartScreenshot(
+                            self._get_url(),
+                            self._report_schedule.chart.digest,
+                            window_size=window_size,
+                            thumb_size=app.config["WEBDRIVER_WINDOW"]["slice"],
+                        )
+                    ]
+                else:
+                    window_width, window_height = app.config["WEBDRIVER_WINDOW"][
+                        "dashboard"
+                    ]
+                    window_size = (
+                        min(
+                            max_width,
+                            self._report_schedule.custom_width or window_width,
+                        ),
+                        self._report_schedule.custom_height or window_height,
+                    )
+                    screenshots = [
+                        DashboardScreenshot(
+                            url,
+                            self._report_schedule.dashboard.digest,
+                            window_size=window_size,
+                            thumb_size=app.config["WEBDRIVER_WINDOW"]["dashboard"],
+                        )
+                        for url in self._get_dashboard_screenshot_urls()
+                    ]
+
+                images: list[bytes] = []
+                for screenshot in screenshots:
+                    try:
+                        image = screenshot.get_screenshot(user=user)
+                    except SoftTimeLimitExceeded as ex:
+                        logger.warning(
+                            "Screenshot timeout after %.2fs - execution_id: %s",
+                            (datetime.utcnow() - start_time).total_seconds(),
+                            self._execution_id,
+                        )
+                        raise ReportScheduleScreenshotTimeout() from ex
+                    except Exception as ex:
+                        logger.error(
+                            "Screenshot failed after %.2fs - execution_id: %s",
+                            (datetime.utcnow() - start_time).total_seconds(),
+                            self._execution_id,
+                        )
+                        raise ReportScheduleScreenshotFailedError(
+                            f"Failed taking a screenshot {str(ex)}"
+                        ) from ex
+                    if not image:
+                        raise ReportScheduleScreenshotFailedError()
+                    images.append(image)
+                logger.info(
+                    "Screenshot capture took %.2fs - execution_id: %s",
+                    (datetime.utcnow() - start_time).total_seconds(),
+                    self._execution_id,
+                )
+                return images
+
+    def _get_dashboard_screenshot_urls(self) -> list[str]:
         """
-        Get chart or dashboard pdf
+        Unitel: one screenshot per tab picked in extra.dashboard_tabs, or per tab
+        of the dashboard when none is picked (as on 4.1.2), also for Send now.
+        A report configured with the upstream tab selector (extra.dashboard /
+        anchor) and no dashboard_tabs keeps the upstream behaviour.
+        """
+        extra = self._report_schedule.extra or {}
+        if (
+            extra.get("dashboard")
+            and not extra.get("dashboard_tabs")
+            and not self._has_send_now_override()
+        ):
+            return self.get_dashboard_urls()
+        tab_paths: list[Optional[list[str]]] = [*self._get_dashboard_tab_paths()] or [
+            None
+        ]
+        return [self._get_url(active_tabs=tab_path) for tab_path in tab_paths]
+
+    def _get_pdf(self, screenshots: Optional[list[bytes]] = None) -> bytes:
+        """
+        Get chart or dashboard pdf, built from the given screenshots (taken
+        here when not given)
         :raises: ReportSchedulePdfFailedError
         """
-        screenshots = self._get_screenshots()
-        pdf = build_pdf_from_screenshots(screenshots)
+        if screenshots is None:
+            screenshots = self._get_screenshots()
+        pdf = build_pdf_from_screenshots(
+            screenshots,
+            decorations=get_pdf_decorations(app.config, self._pdf_title_lines()),
+            pixel_density=app.config["WEBDRIVER_WINDOW"].get("pixel_density", 1),
+        )
 
         return pdf
 
-    def _get_csv_data(self) -> bytes:
+    def _pdf_title_lines(self) -> list[str]:
+        """
+        Header of the PDF: the report's name, then the day the report is
+        generated (in the report's timezone), formatted with
+        ALERT_REPORTS_PDF_DATE_FORMAT.
+        """
+        try:
+            now = datetime.now(ZoneInfo(self._report_schedule.timezone))
+        except Exception:  # pylint: disable=broad-except
+            now = datetime.now()
+        return [
+            (self._report_schedule.name or "").strip(),
+            now.strftime(app.config.get("ALERT_REPORTS_PDF_DATE_FORMAT", "%d/%m/%Y")),
+        ]
+
+    def _get_csv_data(self) -> bytes:  # noqa: C901
         start_time = datetime.utcnow()
+        if self._has_send_now_override() and self._report_schedule.chart:
+            try:
+                logger.info(
+                    "Send now CSV in-process: report=%s as_of=%s filter_date=%s",
+                    self._report_schedule.id,
+                    self._as_of_date,
+                    self._filter_date,
+                )
+                result = self._run_chart_data_with_send_now(ChartDataResultFormat.CSV)
+                queries = result.get("queries") or []
+                if not queries or queries[0].get("data") in (None, ""):
+                    raise ReportScheduleCsvFailedError()
+                data = queries[0]["data"]
+                if isinstance(data, bytes):
+                    return data
+                if isinstance(data, str):
+                    return data.encode("utf-8")
+                raise ReportScheduleCsvFailedError(
+                    f"Unexpected CSV payload type: {type(data)}"
+                )
+            except ReportScheduleCsvFailedError:
+                raise
+            except SoftTimeLimitExceeded as ex:
+                raise ReportScheduleCsvTimeout() from ex
+            except Exception as ex:
+                raise ReportScheduleCsvFailedError(
+                    f"Failed generating csv with send-now override: {ex}"
+                ) from ex
+
         url = self._get_url(result_format=ChartDataResultFormat.CSV)
         _, username = get_executor(
             executors=app.config["ALERT_REPORTS_EXECUTORS"],
@@ -508,11 +1735,33 @@ class BaseReportState:
             raise ReportScheduleCsvFailedError()
         return csv_data
 
-    def _get_embedded_data(self) -> pd.DataFrame:
+    def _get_embedded_data(self) -> pd.DataFrame:  # noqa: C901
         """
         Return data as a Pandas dataframe, to embed in notifications as a table.
         """
         start_time = datetime.utcnow()
+
+        if self._has_send_now_override() and self._report_schedule.chart:
+            try:
+                result = self._run_chart_data_with_send_now(ChartDataResultFormat.JSON)
+                queries = result.get("queries") or []
+                if not queries:
+                    raise ReportScheduleCsvFailedError()
+                data = queries[0].get("data")
+                if data is None:
+                    raise ReportScheduleCsvFailedError()
+                df = pd.DataFrame.from_dict(data)
+                if df.empty:
+                    raise ReportScheduleCsvFailedError()
+                return df
+            except ReportScheduleCsvFailedError:
+                raise
+            except SoftTimeLimitExceeded as ex:
+                raise ReportScheduleDataFrameTimeout() from ex
+            except Exception as ex:
+                raise ReportScheduleDataFrameFailedError(
+                    f"Failed generating dataframe with send-now override: {ex}"
+                ) from ex
 
         url = self._get_url(result_format=ChartDataResultFormat.JSON)
         _, username = get_executor(
@@ -611,12 +1860,38 @@ class BaseReportState:
         }
         return log_data
 
+    def _get_sms_notification_content(self) -> NotificationContent:
+        """
+        SMS alerts have no screenshot nor attachment, only the text built from the
+        configured template and the row returned by the alert query.
+        """
+        extra = self._report_schedule.extra or {}
+        row = json.loads(self._report_schedule.last_value_row_json or "{}")
+        return NotificationContent(
+            name=self._report_schedule.name,
+            text=render_sms_content(extra.get("sms_content") or "", row),
+            header_data={
+                "notification_type": self._report_schedule.type,
+                "notification_source": None,
+                "notification_format": "",  # SMS: no attachment format
+                "chart_id": None,
+                "dashboard_id": None,
+                "owners": self._report_schedule.owners,
+                "slack_channels": None,
+                "execution_id": str(self._execution_id),
+            },
+            report_schedule=self._report_schedule,
+        )
+
     def _get_notification_content(self) -> NotificationContent:  # noqa: C901
         """
         Gets a notification content, this is composed by a title and a screenshot
 
         :raises: ReportScheduleScreenshotFailedError
         """
+        if self._report_schedule.type == ReportScheduleType.SMS_ALERT:
+            return self._get_sms_notification_content()
+
         csv_data = None
         screenshot_data = []
         pdf_data = None
@@ -634,7 +1909,13 @@ class BaseReportState:
                 if not screenshot_data:
                     error_text = "Unexpected missing screenshot"
             elif self._report_schedule.report_format == ReportDataFormat.PDF:
-                pdf_data = self._get_pdf()
+                if app.config.get("ALERT_REPORTS_PDF_INLINE_IMAGES"):
+                    # the email shows the pages too, not only the attachment;
+                    # the screenshots are taken once and used for both
+                    screenshot_data = self._get_screenshots()
+                    pdf_data = self._get_pdf(screenshot_data)
+                else:
+                    pdf_data = self._get_pdf()
                 if not pdf_data:
                     error_text = "Unexpected missing pdf"
             elif (
@@ -681,6 +1962,7 @@ class BaseReportState:
             csv=csv_data,
             embedded_data=embedded_data,
             header_data=header_data,
+            report_schedule=self._report_schedule,
         )
 
     def _send(
@@ -752,14 +2034,49 @@ class BaseReportState:
         notification_content = self._get_notification_content()
         self._send(notification_content, self._report_schedule.recipients)
 
+    def _send_sms_error(self, name: str) -> None:
+        """
+        An SMS alert that breaks (query changed, table renamed, ...) would stop
+        silently, so the phone numbers of the alert are told about it. The reason
+        is only in the execution log, the error email to the owners still goes out.
+        """
+        recipients = [
+            recipient
+            for recipient in self._report_schedule.recipients
+            if recipient.type == ReportRecipientType.SMS
+        ]
+        if not recipients:
+            return
+        content = NotificationContent(
+            name=name,
+            text=f"Alert {self._report_schedule.name} has an error. Please check.",
+            header_data=self._get_log_data(),
+            report_schedule=self._report_schedule,
+        )
+        try:
+            self._send(content, recipients)
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Could not send the error SMS of alert %s",
+                self._report_schedule.name,
+                exc_info=True,
+            )
+
     def send_error(self, name: str, message: str) -> None:
         """
         Creates and sends a notification for an error, to all recipients
 
         :raises: CommandException
         """
+        if self._report_schedule.type == ReportScheduleType.SMS_ALERT:
+            self._send_sms_error(name)
+
         header_data = self._get_log_data()
-        url = self._get_url(user_friendly=True)
+        url = (
+            None
+            if self._report_schedule.type == ReportScheduleType.SMS_ALERT
+            else self._get_url(user_friendly=True)
+        )
         logger.info(
             "header_data in notifications for alerts and reports %s, taskid, %s",
             header_data,
@@ -847,7 +2164,7 @@ class ReportNotTriggeredErrorState(BaseReportState):
         self.update_report_schedule_and_log(ReportState.WORKING)
         try:
             # If it's an alert check if the alert is triggered
-            if self._report_schedule.type == ReportScheduleType.ALERT:
+            if self._report_schedule.type in ALERT_TYPES:
                 triggered, message = AlertCommand(
                     self._report_schedule, self._execution_id
                 ).run()
@@ -977,8 +2294,8 @@ class ReportSuccessState(BaseReportState):
     current_states = [ReportState.SUCCESS, ReportState.GRACE]
 
     def next(self) -> None:
-        if self._report_schedule.type == ReportScheduleType.ALERT:
-            if self.is_in_grace_period():
+        if self._report_schedule.type in ALERT_TYPES:
+            if self.is_in_grace_period() and not self._is_send_now:
                 self.update_report_schedule_and_log(
                     ReportState.GRACE,
                     error_message=str(ReportScheduleAlertGracePeriodError()),
@@ -1046,10 +2363,14 @@ class ReportScheduleStateMachine:  # pylint: disable=too-few-public-methods
         task_uuid: UUID,
         report_schedule: ReportSchedule,
         scheduled_dttm: datetime,
+        as_of_date: Optional[str] = None,
+        filter_date: Optional[str] = None,
     ):
         self._execution_id = task_uuid
         self._report_schedule = report_schedule
         self._scheduled_dttm = scheduled_dttm
+        self._as_of_date = as_of_date
+        self._filter_date = filter_date
 
     @transaction()
     def run(self) -> None:
@@ -1061,6 +2382,8 @@ class ReportScheduleStateMachine:  # pylint: disable=too-few-public-methods
                     self._report_schedule,
                     self._scheduled_dttm,
                     self._execution_id,
+                    as_of_date=self._as_of_date,
+                    filter_date=self._filter_date,
                 ).next()
                 break
         else:
@@ -1074,11 +2397,20 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
     - On Alerts uses related Command AlertCommand and sends configured notifications
     """
 
-    def __init__(self, task_id: str, model_id: int, scheduled_dttm: datetime):
+    def __init__(
+        self,
+        task_id: str,
+        model_id: int,
+        scheduled_dttm: datetime,
+        as_of_date: Optional[str] = None,
+        filter_date: Optional[str] = None,
+    ):
         self._model_id = model_id
         self._model: Optional[ReportSchedule] = None
         self._scheduled_dttm = scheduled_dttm
         self._execution_id = UUID(task_id)
+        self._as_of_date = as_of_date
+        self._filter_date = filter_date
 
     @transaction()
     def run(self) -> None:
@@ -1095,9 +2427,16 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
 
             start_time = datetime.utcnow()
             with override_user(user):
-                ReportScheduleStateMachine(
-                    self._execution_id, self._model, self._scheduled_dttm
-                ).run()
+                try:
+                    ReportScheduleStateMachine(
+                        self._execution_id,
+                        self._model,
+                        self._scheduled_dttm,
+                        as_of_date=self._as_of_date,
+                        filter_date=self._filter_date,
+                    ).run()
+                finally:
+                    self._clear_send_now()
 
             elapsed_seconds = (datetime.utcnow() - start_time).total_seconds()
             logger.info(
@@ -1110,6 +2449,32 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
             raise
         except Exception as ex:
             raise ReportScheduleUnexpectedError(str(ex)) from ex
+
+    def _clear_send_now(self) -> None:
+        """
+        Send now is one-shot: once its execution finishes (sent or failed),
+        drop extra.send_now and restore force_screenshot so the report's
+        schedule runs as configured.
+        """
+        if not self._model:
+            return
+        extra: dict[str, Any] = dict(self._model.extra or {})
+        send_now: dict[str, Any] = extra.get("send_now") or {}
+        if str(send_now.get("task_id") or "") != str(self._execution_id):
+            return
+        extra.pop("send_now", None)
+        self._model.extra = extra  # type: ignore[assignment]
+        if "previous_force_screenshot" in send_now:
+            self._model.force_screenshot = bool(send_now["previous_force_screenshot"])
+        try:
+            db.session.commit()  # pylint: disable=consider-using-transaction
+        except Exception:  # pylint: disable=broad-except
+            db.session.rollback()
+            logger.warning(
+                "Send now: could not clear extra.send_now for report %s",
+                self._model_id,
+                exc_info=True,
+            )
 
     def validate(self) -> None:
         # Validate/populate model exists

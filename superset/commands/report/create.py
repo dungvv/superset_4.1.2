@@ -117,7 +117,7 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
             )
 
         # Validate if DB exists (for alerts)
-        if report_type == ReportScheduleType.ALERT:
+        if report_type in (ReportScheduleType.ALERT, ReportScheduleType.SMS_ALERT):
             try:
                 database_id = self._properties["database"]
                 if database := DatabaseDAO.find_by_id(database_id):

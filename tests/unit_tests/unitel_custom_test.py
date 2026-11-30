@@ -295,3 +295,62 @@ def test_default_excel_workbook_is_sized_by_chart_count() -> None:
     assert ws["A1"].value == "T"
     assert ws.max_column < 50
     assert ws.max_row < 100
+
+
+def test_dashboard_tabs_must_be_existing_tabs(mocker: Any) -> None:
+    from typing import cast
+
+    from marshmallow import ValidationError
+
+    from superset.commands.report.base import BaseReportScheduleCommand
+    from superset.reports.types import ReportScheduleExtra
+    from superset.utils import json
+
+    dashboard = mocker.MagicMock()
+    dashboard.position_json = json.dumps(
+        {"TAB-a": {"type": "TAB"}, "CHART-1": {"type": "CHART"}}
+    )
+    errors: list[ValidationError] = []
+    BaseReportScheduleCommand._validate_dashboard_tabs(
+        cast(ReportScheduleExtra, {"dashboard_tabs": ["TAB-a"]}), dashboard, errors
+    )
+    assert errors == []
+    BaseReportScheduleCommand._validate_dashboard_tabs(
+        cast(ReportScheduleExtra, {"dashboard_tabs": ["TAB-a", "CHART-1", "TAB-gone"]}),
+        dashboard,
+        errors,
+    )
+    assert len(errors) == 1
+    assert "CHART-1" in str(errors[0].messages)
+    assert "TAB-gone" in str(errors[0].messages)
+
+
+@pytest.mark.parametrize(
+    "extra,send_now,upstream",
+    [
+        ({"dashboard": {"anchor": "TAB-a"}}, False, True),
+        ({"dashboard": {"anchor": "TAB-a"}, "dashboard_tabs": ["TAB-a"]}, False, False),
+        ({"dashboard": {"anchor": "TAB-a"}}, True, False),
+        ({}, False, False),
+    ],
+)
+def test_dashboard_screenshot_urls_routing(
+    mocker: Any, extra: dict[str, Any], send_now: bool, upstream: bool
+) -> None:
+    from superset.commands.report.execute import BaseReportState
+
+    state = object.__new__(BaseReportState)
+    state._report_schedule = mocker.MagicMock(extra=extra)
+    mocker.patch.object(state, "_has_send_now_override", return_value=send_now)
+    mocker.patch.object(state, "get_dashboard_urls", return_value=["upstream"])
+    mocker.patch.object(
+        state, "_get_dashboard_tab_paths", return_value=[["T1"], ["T2"]]
+    )
+    mocker.patch.object(
+        state, "_get_url", side_effect=lambda active_tabs=None: f"tab:{active_tabs}"
+    )
+    urls = state._get_dashboard_screenshot_urls()
+    if upstream:
+        assert urls == ["upstream"]
+    else:
+        assert urls == ["tab:['T1']", "tab:['T2']"]

@@ -58,6 +58,10 @@ class BaseReportScheduleCommand(BaseCommand):
         dashboard_id = self._properties.get("dashboard")
         creation_method = self._properties.get("creation_method")
 
+        # SMS alerts only carry text, they never reference a chart or dashboard
+        if self._properties.get("type") == ReportScheduleType.SMS_ALERT:
+            return
+
         if creation_method == ReportCreationMethod.CHARTS and not chart_id:
             # User has not saved chart yet in Explore view
             exceptions.append(ChartNotSavedValidationError())
@@ -83,6 +87,32 @@ class BaseReportScheduleCommand(BaseCommand):
         elif not update:
             exceptions.append(ReportScheduleEitherChartOrDashboardError())
 
+    @staticmethod
+    def _validate_dashboard_tabs(
+        extra: ReportScheduleExtra, dashboard: Any, exceptions: list[ValidationError]
+    ) -> None:
+        """Unitel: extra.dashboard_tabs lists tabs captured one screenshot each."""
+        dashboard_tabs = extra.get("dashboard_tabs")
+        if not dashboard_tabs:
+            return
+        positions = json.loads(dashboard.position_json or "{}")
+        if not isinstance(dashboard_tabs, list):
+            invalid_tabs = {str(dashboard_tabs)}
+        else:
+            invalid_tabs = {
+                str(tab_id)
+                for tab_id in dashboard_tabs
+                if not isinstance(tab_id, str)
+                or (positions.get(tab_id) or {}).get("type") != "TAB"
+            }
+        if invalid_tabs:
+            exceptions.append(
+                ValidationError(
+                    _("Invalid tab ids: %(tab_ids)s", tab_ids=str(invalid_tabs)),
+                    "extra",
+                )
+            )
+
     def _validate_report_extra(self, exceptions: list[ValidationError]) -> None:
         extra: Optional[ReportScheduleExtra] = self._properties.get("extra")
         dashboard = self._properties.get("dashboard")
@@ -94,6 +124,8 @@ class BaseReportScheduleCommand(BaseCommand):
 
         if extra is None or dashboard is None:
             return
+
+        self._validate_dashboard_tabs(extra, dashboard, exceptions)
 
         dashboard_state = extra.get("dashboard")
         if not dashboard_state:
@@ -236,7 +268,7 @@ class BaseReportScheduleCommand(BaseCommand):
         """
         config_key = (
             "ALERT_MINIMUM_INTERVAL"
-            if report_type == ReportScheduleType.ALERT
+            if report_type in (ReportScheduleType.ALERT, ReportScheduleType.SMS_ALERT)
             else "REPORT_MINIMUM_INTERVAL"
         )
         minimum_interval = app.config.get(config_key, 0)
