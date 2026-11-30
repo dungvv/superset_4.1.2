@@ -21,20 +21,40 @@ import { createRef } from 'react';
 import { HandlebarsViewer } from './components/Handlebars/HandlebarsViewer';
 import { HandlebarsProps, HandlebarsStylesProps } from './types';
 
-const Styles = styled.div<HandlebarsStylesProps>`
+/**
+ * The chart's own CSS (style template), safe to scope: null when its braces
+ * would close the chart scope early (`} body {...}` reaching the whole page),
+ * so such CSS is dropped instead of applied. @import is removed.
+ */
+export const scopedChartCss = (css: string): string | null => {
+  const cleaned = css.replace(/@import[^;]*;?/gi, '');
+  let depth = 0;
+  for (const char of cleaned) {
+    if (char === '{') depth += 1;
+    if (char === '}') depth -= 1;
+    if (depth < 0) return null;
+  }
+  return depth === 0 ? cleaned : null;
+};
+
+const Styles = styled.div<HandlebarsStylesProps & { chartCss: string }>`
   padding: ${({ theme }) => theme.sizeUnit * 4}px;
   border-radius: ${({ theme }) => theme.borderRadius}px;
   height: ${({ height }) => height}px;
   width: ${({ width }) => width}px;
   overflow: auto;
+  /* position: fixed elements of the chart CSS stay inside the chart box */
+  contain: paint;
+  /* the style template, nested under this chart's class by Emotion */
+  ${({ chartCss }) => chartCss}
 `;
 
 export default function Handlebars(props: HandlebarsProps) {
   const { data, height, width, formData } = props;
-  // The CSS is rendered as its own <style> element, not appended to the
-  // template: the template output is sanitized, and the sanitizer strips
-  // <style> blocks. As React text it cannot inject HTML.
-  const styleTemplateSource = formData.styleTemplate || '';
+  // The style template is applied by Emotion, scoped to this chart, and not
+  // appended to the template as a <style> block: the template output is
+  // sanitized, and the sanitizer strips <style> blocks.
+  const chartCss = scopedChartCss(formData.styleTemplate || '') ?? '';
   const templateSource = formData.handlebarsTemplate
     ? formData.handlebarsTemplate
     : '{{data}}';
@@ -42,8 +62,7 @@ export default function Handlebars(props: HandlebarsProps) {
   const rootElem = createRef<HTMLDivElement>();
 
   return (
-    <Styles ref={rootElem} height={height} width={width}>
-      {styleTemplateSource && <style>{styleTemplateSource}</style>}
+    <Styles ref={rootElem} height={height} width={width} chartCss={chartCss}>
       <HandlebarsViewer data={{ data }} templateSource={templateSource} />
     </Styles>
   );

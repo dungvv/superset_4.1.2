@@ -101,3 +101,43 @@ test('unknown helper with arguments fails like Handlebars', () => {
     /Missing helper/,
   );
 });
+
+test('style template stays inside the chart scope', () => {
+  // eslint-disable-next-line global-require
+  const { scopedChartCss } = require('../src/Handlebars');
+  expect(scopedChartCss('.a { color: red; } .b:hover { x: 1 }')).toBe(
+    '.a { color: red; } .b:hover { x: 1 }',
+  );
+  expect(scopedChartCss('@import url(x.css); .a {}')).toBe(' .a {}');
+  expect(scopedChartCss('} body { display: none } .a {')).toBeNull();
+  expect(scopedChartCss('.a { color: red; ')).toBeNull();
+});
+
+test('style template rules are prefixed with the chart class', () => {
+  // eslint-disable-next-line global-require
+  const { render } = require('spec/helpers/testing-library');
+  // eslint-disable-next-line global-require
+  const Chart = require('../src/Handlebars').default;
+  render(
+    <Chart
+      data={[]}
+      height={100}
+      width={100}
+      formData={{
+        handlebarsTemplate: '<p class="x">hi</p>',
+        styleTemplate: 'body { display: none } .x { color: blue }',
+      }}
+    />,
+  );
+  const rules = Array.from(document.styleSheets).flatMap(sheet =>
+    Array.from(sheet.cssRules).map(rule => rule.cssText),
+  );
+  const css = [
+    ...rules,
+    ...Array.from(document.querySelectorAll('style')).map(el => el.textContent),
+  ].join('\n');
+  expect(css).toMatch(/\.css-[\w-]+ body ?\{ ?display: ?none;? ?\}/);
+  expect(css).toMatch(/\.css-[\w-]+ \.x ?\{ ?color: ?blue;? ?\}/);
+  // no rule whose selector is the bare page body
+  expect(rules.some(r => /^body ?\{/.test(r))).toBe(false);
+});
