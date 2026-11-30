@@ -283,3 +283,25 @@ USER root
 RUN uv pip install .[duckdb]
 USER superset
 CMD ["/app/docker/entrypoints/docker-ci.sh"]
+
+######################################################################
+# Unitel image: lean + Chromium (Playwright reports), LibreOffice for the
+# Word -> PDF report export, Lao/Noto fonts, report templates, DB drivers.
+# Build with --target unitel --build-arg INCLUDE_CHROMIUM=true
+######################################################################
+FROM lean AS unitel
+USER root
+# cx-Oracle needs Oracle Instant Client (thick mode); oracledb (thin mode)
+# does not, see docs of the unitel deploy for the cx_Oracle shim
+RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
+    uv pip install -e .[postgres] \
+      cx-Oracle==8.3.0 oracledb pymssql==2.3.1 mysql-connector-python==8.2.0
+# Liberation Sans has Arial metrics, so LibreOffice breaks lines like Word
+RUN /app/docker/apt-install.sh libreoffice-writer-nogui fontconfig \
+      fonts-liberation fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji \
+      fonts-lao \
+    && fc-cache -f
+COPY --chown=superset:superset docker/unitel/templates/ /app/templates/
+COPY --chown=superset:superset docker/unitel/images/ /app/superset/static/assets/images/
+COPY --chown=superset:superset superset_custom_auth.py /app/superset_custom_auth.py
+USER superset
