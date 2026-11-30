@@ -20,9 +20,12 @@ import copy
 import functools
 import logging
 import os
+import re
 import traceback
+import unicodedata
 from datetime import datetime
 from typing import Any, Callable, cast
+from urllib.parse import quote
 
 from babel import Locale
 from flask import (
@@ -149,11 +152,32 @@ def data_payload_response(payload_json: str, has_error: bool = False) -> FlaskRe
     return json_success(payload_json, status=status)
 
 
+def attachment_content_disposition(filename: str) -> str:
+    """ASCII fallback plus RFC 5987 UTF-8 name, so Vietnamese/Lao names survive.
+
+    Header values must be latin-1, so a raw non-ASCII filename would fail.
+    """
+    cleaned_filename = re.sub(r'[\r\n"\\]+', "_", filename).strip() or "download"
+    ascii_filename = (
+        unicodedata.normalize("NFKD", cleaned_filename)
+        .encode("ascii", "ignore")
+        .decode("ascii")
+    )
+    ascii_filename = re.sub(r"[^A-Za-z0-9._-]+", "_", ascii_filename).strip("._")
+    if not ascii_filename:
+        ascii_filename = "download"
+
+    return (
+        f'attachment; filename="{ascii_filename}"; '
+        f"filename*=UTF-8''{quote(cleaned_filename)}"
+    )
+
+
 def generate_download_headers(
     extension: str, filename: str | None = None
 ) -> dict[str, Any]:
     filename = filename if filename else datetime.now().strftime("%Y%m%d_%H%M%S")
-    content_disp = f"attachment; filename={filename}.{extension}"
+    content_disp = attachment_content_disposition(f"{filename}.{extension}")
     headers = {"Content-Disposition": content_disp}
     return headers
 
@@ -731,11 +755,30 @@ class DatasourceFilter(BaseFilter):  # pylint: disable=too-few-public-methods
 
 class CsvResponse(Response):
     """
-    Override Response to take into account csv encoding from config.py
+    CSV download response.
+
+    Werkzeug 2.3+ ignores Response.charset and always encodes UTF-8, so encode
+    to bytes here so CSV_EXPORT encoding (utf-8-sig BOM) reaches the file --
+    Excel on Windows needs it to show Lao/Vietnamese text.
     """
 
-    charset = app.config["CSV_EXPORT"].get("encoding", "utf-8")
     default_mimetype = "text/csv"
+
+    def __init__(self, response: Any = None, *args: Any, **kwargs: Any) -> None:
+        encoding = "utf-8-sig"
+        try:
+            encoding = app.config.get("CSV_EXPORT", {}).get("encoding", encoding)
+        except RuntimeError:
+            pass
+        if isinstance(response, str):
+            response = response.encode(encoding)
+        elif (
+            isinstance(response, (bytes, bytearray))
+            and str(encoding).lower().replace("-", "_") == "utf_8_sig"
+            and not bytes(response).startswith(b"\xef\xbb\xbf")
+        ):
+            response = b"\xef\xbb\xbf" + bytes(response)
+        super().__init__(response, *args, **kwargs)
 
 
 class XlsxResponse(Response):

@@ -24,6 +24,7 @@ import pandas as pd
 from flask import current_app
 from flask_babel import gettext as _
 
+from superset import db
 from superset.common.chart_data import ChartDataResultFormat
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_actions import get_query_results
@@ -39,6 +40,7 @@ from superset.exceptions import (
 from superset.explorables.base import Explorable
 from superset.extensions import cache_manager, security_manager
 from superset.models.helpers import QueryResult
+from superset.models.slice import Slice
 from superset.superset_typing import AdhocColumn, AdhocMetric
 from superset.utils import csv, excel
 from superset.utils.cache import generate_cache_key, set_and_log_cache
@@ -245,8 +247,23 @@ class QueryContextProcessor:
     def get_data(
         self, df: pd.DataFrame, coltypes: list[GenericDataType]
     ) -> str | list[dict[str, Any]]:
+        file_name = "Chart"
+
+        # Dòng mô tả ghi trong file Excel: luôn là tên công ty, không lấy
+        # description của chart
+        desciption = "STAR FINTECH SOLE CO.,LTD"
+
+        # Kiểm tra sự tồn tại của key "slice_id" trong form_data
+        form_data = self._query_context.form_data or {}
+        slice_id = form_data.get("slice_id", None)
+        extra_form_data = form_data.get("extra_form_data", None)
+        column_config = form_data.get("column_config", None)
+
         if self._query_context.result_format in ChartDataResultFormat.table_like():
-            include_index = not isinstance(df.index, pd.RangeIndex)
+            if slice_id:
+                slice_obj = db.session.query(Slice).filter_by(id=slice_id).first()
+                if slice_obj and slice_obj.slice_name:
+                    file_name = slice_obj.slice_name
             columns = list(df.columns)
             verbose_map = self._qc_datasource.data.get("verbose_map", {})
             if verbose_map:
@@ -254,13 +271,18 @@ class QueryContextProcessor:
 
             result = None
             if self._query_context.result_format == ChartDataResultFormat.CSV:
-                result = csv.df_to_escaped_csv(
-                    df, index=include_index, **current_app.config["CSV_EXPORT"]
-                )
+                csv_kwargs = current_app.config["CSV_EXPORT"].copy()
+                csv_kwargs["index"] = False
+                result = csv.df_to_escaped_csv(df, **csv_kwargs)
             elif self._query_context.result_format == ChartDataResultFormat.XLSX:
                 excel.apply_column_types(df, coltypes)
                 result = excel.df_to_excel(
-                    df, index=include_index, **current_app.config["EXCEL_EXPORT"]
+                    df,
+                    file_name,
+                    desciption,
+                    extra_form_data,
+                    column_config or {},
+                    **current_app.config["EXCEL_EXPORT"],
                 )
             return result or ""
 

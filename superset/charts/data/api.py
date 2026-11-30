@@ -27,7 +27,7 @@ from flask_babel import gettext as _
 from marshmallow import ValidationError
 from werkzeug.utils import secure_filename
 
-from superset import is_feature_enabled, security_manager
+from superset import db, is_feature_enabled, security_manager
 from superset.async_events.async_query_manager import AsyncQueryTokenException
 from superset.charts.api import ChartRestApi
 from superset.charts.client_processing import apply_client_processing
@@ -50,6 +50,7 @@ from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.daos.exceptions import DatasourceNotFound
 from superset.exceptions import QueryObjectValidationError
 from superset.extensions import event_logger
+from superset.models.slice import Slice
 from superset.models.sql_lab import Query
 from superset.utils import json
 from superset.utils.core import (
@@ -188,6 +189,10 @@ class ChartDataRestApi(ChartRestApi):
             form_data = json.loads(chart.params)
         except (TypeError, json.JSONDecodeError):
             form_data = {}
+
+        # Unitel: lets _send_chart_response name the download after the chart
+        if form_data and "slice_id" not in form_data:
+            form_data["slice_id"] = pk
 
         return self._get_data_response(
             command=command,
@@ -386,6 +391,15 @@ class ChartDataRestApi(ChartRestApi):
         result = async_command.run(form_data, get_user_id())
         return self.response(202, **result)
 
+    @staticmethod
+    def _chart_download_name(form_data: dict[str, Any] | None) -> str:
+        """<chart name>-<YYYYmmdd_HHMMSS>, or "chart" when no saved chart."""
+        name = "chart"
+        if form_data and (slice_id := form_data.get("slice_id")):
+            if chart := db.session.query(Slice).filter_by(id=slice_id).first():
+                name = chart.slice_name or name
+        return f"{name}-{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+
     def _send_chart_response(  # noqa: C901
         self,
         result: dict[Any, Any],
@@ -419,13 +433,20 @@ class ChartDataRestApi(ChartRestApi):
                     result, form_data, filename=filename, expected_rows=expected_rows
                 )
 
+            # Unitel: downloads are named after the chart, e.g. "Revenue-20261130_0905"
+            chart_name = filename or self._chart_download_name(form_data)
+
             if len(result["queries"]) == 1:
                 # return single query results
                 data = result["queries"][0]["data"]
                 if is_csv_format:
-                    return CsvResponse(data, headers=generate_download_headers("csv"))
+                    return CsvResponse(
+                        data, headers=generate_download_headers("csv", chart_name)
+                    )
 
-                return XlsxResponse(data, headers=generate_download_headers("xlsx"))
+                return XlsxResponse(
+                    data, headers=generate_download_headers("xlsx", chart_name)
+                )
 
             # return multi-query results bundled as a zip file
             def _process_data(query_data: Any) -> Any:
@@ -434,13 +455,18 @@ class ChartDataRestApi(ChartRestApi):
                     return query_data.encode(encoding)
                 return query_data
 
+            # first query is the data, the next ones the row counts
             files = {
-                f"query_{idx + 1}.{result_format}": _process_data(query["data"])
+                (
+                    f"{chart_name}.{result_format}"
+                    if idx == 0
+                    else f"{chart_name}_row_count_{idx}.{result_format}"
+                ): _process_data(query["data"])
                 for idx, query in enumerate(result["queries"])
             }
             return Response(
                 create_zip(files),
-                headers=generate_download_headers("zip"),
+                headers=generate_download_headers("zip", chart_name),
                 mimetype="application/zip",
             )
 

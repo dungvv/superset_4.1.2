@@ -40,6 +40,7 @@ def mock_query_context():
 def processor(mock_query_context):
     from superset.models.helpers import ExploreMixin
 
+    mock_query_context.form_data = {}
     mock_query_context.datasource.data = MagicMock()
     mock_query_context.datasource.data.get.return_value = {
         "col1": "Column 1",
@@ -126,7 +127,9 @@ def test_get_data_xlsx(
     result = processor.get_data(df, coltypes)
     assert result == b"binary data"
     mock_apply_column_types.assert_called_once_with(df, coltypes)
-    mock_df_to_excel.assert_called_once_with(df, index=False)
+    mock_df_to_excel.assert_called_once_with(
+        df, "Chart", "STAR FINTECH SOLE CO.,LTD", None, {}
+    )
 
 
 def test_get_data_json(processor, mock_query_context):
@@ -201,7 +204,9 @@ def test_get_data_empty_dataframe_xlsx(
     result = processor.get_data(df, coltypes)
     assert result == b"binary data empty"
     mock_apply_column_types.assert_called_once_with(df, coltypes)
-    mock_df_to_excel.assert_called_once_with(df, index=False)
+    mock_df_to_excel.assert_called_once_with(
+        df, "Chart", "STAR FINTECH SOLE CO.,LTD", None, {}
+    )
 
 
 def test_get_data_nan_values_json(processor, mock_query_context):

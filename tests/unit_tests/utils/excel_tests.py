@@ -16,12 +16,20 @@
 # under the License.
 
 from datetime import datetime, timezone
+from io import BytesIO
 
 import pandas as pd
 from pandas.api.types import is_numeric_dtype
 
 from superset.utils.core import GenericDataType
 from superset.utils.excel import apply_column_types, df_to_excel
+
+# Unitel layout: logo, title, export date and filter rows sit above the table
+DATA_HEADER_ROW = 8
+
+
+def read_table(contents: bytes) -> pd.DataFrame:
+    return pd.read_excel(BytesIO(contents), header=DATA_HEADER_ROW)
 
 
 def test_timezone_conversion() -> None:
@@ -31,7 +39,7 @@ def test_timezone_conversion() -> None:
     df = pd.DataFrame({"dt": [datetime(2023, 1, 1, 0, 0, tzinfo=timezone.utc)]})
     apply_column_types(df, [GenericDataType.TEMPORAL])
     contents = df_to_excel(df)
-    assert pd.read_excel(contents)["dt"][0] == "2023-01-01 00:00:00+00:00"
+    assert read_table(contents)["dt"][0] == "2023-01-01 00:00:00+00:00"
 
 
 def test_quote_formulas() -> None:
@@ -40,11 +48,28 @@ def test_quote_formulas() -> None:
     """
     df = pd.DataFrame({"formula": ["=SUM(A1:A2)", "normal", "@SUM(A1:A2)"]})
     contents = df_to_excel(df)
-    assert pd.read_excel(contents)["formula"].tolist() == [
+    assert read_table(contents)["formula"].tolist() == [
         "'=SUM(A1:A2)",
         "normal",
         "'@SUM(A1:A2)",
     ]
+
+
+def test_df_to_excel_index_kwarg_and_no_filename() -> None:
+    """views/core passes index=False and no filename; neither may crash."""
+    df = pd.DataFrame({"a": [1]})
+    assert read_table(df_to_excel(df, index=False))["a"].tolist() == [1]
+
+
+def test_df_to_excel_header_and_filters() -> None:
+    df = pd.DataFrame({"a": [1]})
+    extra = {"filters": [{"col": "x", "op": "==", "val": "v"}]}
+    contents = df_to_excel(df, "my chart", "desc", extra)
+    raw = pd.read_excel(BytesIO(contents), header=None)
+    cells = set(raw.astype(str).values.ravel())
+    assert "MY CHART" in cells
+    assert "v" in cells
+    assert pd.read_excel(BytesIO(contents), header=9)["a"].tolist() == [1]
 
 
 def test_column_data_types_with_one_numeric_column():

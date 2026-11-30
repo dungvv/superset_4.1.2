@@ -17,12 +17,9 @@
 # pylint: disable=too-many-lines
 import functools
 import logging
-import re
-import unicodedata
 from datetime import datetime
 from io import BytesIO
 from typing import Any, Callable, cast
-from urllib.parse import quote
 from zipfile import is_zipfile, ZipFile
 
 import prison
@@ -158,6 +155,7 @@ from superset.utils.screenshots import (
     ScreenshotCachePayload,
 )
 from superset.utils.urls import get_url_path, modify_url_query
+from superset.views.base import attachment_content_disposition
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
     RelatedFieldFilter,
@@ -178,24 +176,6 @@ logger = logging.getLogger(__name__)
 
 # Biggest Unitel dashboard has ~40 charts; caps the request body we accept
 WORD_EXPORT_MAX_CHARTS = 300
-
-
-def _build_docx_content_disposition(filename: str) -> str:
-    """ASCII fallback plus RFC 5987 UTF-8 name, so Vietnamese titles survive."""
-    cleaned_filename = re.sub(r'[\r\n"\\]+', "_", filename).strip() or "dashboard.docx"
-    ascii_filename = (
-        unicodedata.normalize("NFKD", cleaned_filename)
-        .encode("ascii", "ignore")
-        .decode("ascii")
-    )
-    ascii_filename = re.sub(r"[^A-Za-z0-9._-]+", "_", ascii_filename).strip("._")
-    if not ascii_filename:
-        ascii_filename = "dashboard.docx"
-
-    return (
-        f'attachment; filename="{ascii_filename}"; '
-        f"filename*=UTF-8''{quote(cleaned_filename)}"
-    )
 
 
 def with_dashboard(
@@ -2438,7 +2418,7 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
                 output,
                 mimetype=DOCX_CONTENT_TYPE,
                 headers={
-                    "Content-Disposition": _build_docx_content_disposition(
+                    "Content-Disposition": attachment_content_disposition(
                         filename,
                     ),
                 },
@@ -2642,7 +2622,7 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
             state["content"],
             mimetype="application/pdf" if is_pdf else DOCX_CONTENT_TYPE,
             headers={
-                "Content-Disposition": _build_docx_content_disposition(filename),
+                "Content-Disposition": attachment_content_disposition(filename),
             },
         )
 
@@ -2719,5 +2699,5 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
         return Response(
             output,
             mimetype=XLSX_CONTENT_TYPE,
-            headers={"Content-Disposition": _build_docx_content_disposition(filename)},
+            headers={"Content-Disposition": attachment_content_disposition(filename)},
         )

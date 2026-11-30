@@ -219,9 +219,9 @@ def test_word_template_fills_text_and_chart_placeholders(tmp_path: Any) -> None:
 
 
 def test_docx_content_disposition_keeps_unicode_name() -> None:
-    from superset.dashboards.api import _build_docx_content_disposition
+    from superset.views.base import attachment_content_disposition
 
-    header = _build_docx_content_disposition('Báo cáo\r\n"ngày".docx')
+    header = attachment_content_disposition('Báo cáo\r\n"ngày".docx')
     assert "\r" not in header
     assert "\n" not in header
     assert 'filename="Bao_cao_ngay_.docx"' in header
