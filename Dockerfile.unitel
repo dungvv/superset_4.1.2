@@ -5,6 +5,9 @@
 # then:
 #   kiri build --platform linux/amd64 -f Dockerfile.unitel -t unitel/superset:6.1.0-u1 --load .
 # Dockerfile.unitel.dockerignore keeps superset/static/assets in the context.
+# Oracle (cx_Oracle thick mode) needs Instant Client 21.16, which is not in
+# this image (license, 246 MB): on the server it is added as a layer copied from
+# the 4.1.2 container, see docker/unitel/deploy/scripts/build_oracle_layer.sh.
 FROM apache/superset:6.1.0
 USER root
 
