@@ -153,6 +153,11 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                 </html>
                 """
         )
+        # same switch as the report notifications: a stack running side by side
+        # with the old one (dry run) must not email the owners
+        if current_app.config["ALERT_REPORTS_NOTIFICATION_DRY_RUN"]:
+            logger.info("Dry run: not emailing owners of deactivated %s", report.name)
+            return
         for report_owner in report.owners:
             if email := report_owner.email:
                 send_email_smtp(
