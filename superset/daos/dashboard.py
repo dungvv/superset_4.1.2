@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections import defaultdict
 from datetime import datetime
 from typing import Any, Dict, List
@@ -325,7 +326,10 @@ class DashboardDAO(BaseDAO[Dashboard]):
             md["color_namespace"] = data.get("color_namespace")
 
         md["expanded_slices"] = data.get("expanded_slices", {})
-        md["refresh_frequency"] = data.get("refresh_frequency", 0)
+        # Keep the existing auto-refresh on partial metadata updates (eg. filter
+        # scoping) that omit refresh_frequency; defaulting to 0 turned it off.
+        if "refresh_frequency" in data:
+            md["refresh_frequency"] = data.get("refresh_frequency", 0)
         md["color_scheme"] = data.get("color_scheme", "")
         md["label_colors"] = data.get("label_colors", {})
         md["shared_label_colors"] = data.get("shared_label_colors", [])
@@ -363,6 +367,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
         dash.css = data.get("css")
 
         metadata = json.loads(data["json_metadata"])
+        cls.remint_native_filter_ids(metadata)
         old_to_new_slice_ids: dict[int, int] = {}
         if data.get("duplicate_slices"):
             # Duplicating slices as well, mapping old ids to new ones
@@ -557,6 +562,43 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 metadata[key] = attributes[key]
 
         dashboard.json_metadata = json.dumps(metadata)
+
+    @staticmethod
+    def remint_native_filter_ids(metadata: dict[str, Any]) -> None:
+        """Give copied dashboards unique native-filter ids.
+
+        Copies used to keep the same NATIVE_FILTER-* ids as the source.
+        That makes two open tabs look like they share one filter, and
+        filter-state / dataMask can leak between dashboards.
+        """
+        filters = metadata.get("native_filter_configuration")
+        if not isinstance(filters, list):
+            return
+        id_map: dict[str, str] = {}
+        for fltr in filters:
+            if not isinstance(fltr, dict):
+                continue
+            old_id = fltr.get("id")
+            if not isinstance(old_id, str) or not old_id:
+                continue
+            prefix = (
+                "NATIVE_FILTER_DIVIDER-"
+                if old_id.startswith("NATIVE_FILTER_DIVIDER-")
+                else "NATIVE_FILTER-"
+            )
+            new_id = f"{prefix}{uuid.uuid4()}"
+            id_map[old_id] = new_id
+            fltr["id"] = new_id
+        if not id_map:
+            return
+        for fltr in filters:
+            if not isinstance(fltr, dict):
+                continue
+            parents = fltr.get("cascadeParentIds")
+            if isinstance(parents, list):
+                fltr["cascadeParentIds"] = [
+                    id_map.get(parent, parent) for parent in parents
+                ]
 
     @staticmethod
     def add_favorite(dashboard: Dashboard) -> None:
