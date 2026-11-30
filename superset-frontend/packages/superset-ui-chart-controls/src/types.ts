@@ -465,6 +465,8 @@ export enum Comparator {
   BetweenOrEqual = '≤ x ≤',
   BetweenOrLeftEqual = '≤ x <',
   BetweenOrRightEqual = '< x ≤',
+  TopN = 'Top N',
+  BottomN = 'Bottom N',
   BeginsWith = 'begins with',
   EndsWith = 'ends with',
   Containing = 'containing',

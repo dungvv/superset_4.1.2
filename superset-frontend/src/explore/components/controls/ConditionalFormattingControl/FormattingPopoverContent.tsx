@@ -122,6 +122,19 @@ const shouldFormItemUpdate = (
   isOperatorMultiValue(prevValues.operator) !==
     isOperatorMultiValue(currentValues.operator);
 
+const isOperatorRank = (operator?: Comparator) =>
+  operator === Comparator.TopN || operator === Comparator.BottomN;
+
+const rulesRankN = [
+  ...rulesRequired,
+  {
+    validator: (_: unknown, value: number) =>
+      value && Number(value) >= 1
+        ? Promise.resolve()
+        : Promise.reject(new Error(t('N must be a positive integer'))),
+  },
+];
+
 const renderOperator = ({
   showOnlyNone,
   columnType,
@@ -214,13 +227,24 @@ const renderOperatorFields = (
     <Row gutter={12}>
       <Col span={operatorColSpan}>{renderOperator({ columnType })}</Col>
       <Col span={valueColSpan}>
-        <FormItem
-          name="targetValue"
-          label={t('Target value')}
-          rules={rulesRequired}
-        >
-          {columnTypeString ? <FullWidthInput /> : <FullWidthInputNumber />}
-        </FormItem>
+        {isOperatorRank(getFieldValue('operator')) ? (
+          <FormItem
+            name="targetValue"
+            label={t('Number of rows (N)')}
+            rules={rulesRankN}
+            extra={t('Top N rules have higher priority than other rules.')}
+          >
+            <FullWidthInputNumber min={1} step={1} precision={0} />
+          </FormItem>
+        ) : (
+          <FormItem
+            name="targetValue"
+            label={t('Target value')}
+            rules={rulesRequired}
+          >
+            {columnTypeString ? <FullWidthInput /> : <FullWidthInputNumber />}
+          </FormItem>
+        )}
       </Col>
     </Row>
   );
@@ -368,6 +392,14 @@ export const FormattingPopoverContent = ({
   return (
     <Form
       form={form}
+      onValuesChange={(changed: Partial<ConditionalFormattingConfig>) => {
+        // Top N / Bottom N suggest green / red; the user can still change it
+        if (changed.operator === Comparator.TopN) {
+          form.setFieldsValue({ colorScheme: 'colorSuccess' });
+        } else if (changed.operator === Comparator.BottomN) {
+          form.setFieldsValue({ colorScheme: 'colorError' });
+        }
+      }}
       onFinish={onChange}
       initialValues={config}
       requiredMark="optional"

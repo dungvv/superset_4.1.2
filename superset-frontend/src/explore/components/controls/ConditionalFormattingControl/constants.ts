@@ -31,6 +31,8 @@ export const operatorOptions = [
   { value: Comparator.BetweenOrEqual, label: '≤ x ≤' },
   { value: Comparator.BetweenOrLeftEqual, label: '≤ x <' },
   { value: Comparator.BetweenOrRightEqual, label: '< x ≤' },
+  { value: Comparator.TopN, label: t('Top N') },
+  { value: Comparator.BottomN, label: t('Bottom N') },
 ];
 
 export const stringOperatorOptions = [

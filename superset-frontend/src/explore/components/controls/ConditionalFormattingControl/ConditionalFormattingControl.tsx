@@ -141,6 +141,10 @@ const ConditionalFormattingControl = ({
       case Comparator.IsNull:
       case Comparator.IsNotNull:
         return `${columnName} ${operator}`;
+      case Comparator.TopN:
+        return `${t('Top')} ${targetValue} ${columnName}`;
+      case Comparator.BottomN:
+        return `${t('Bottom')} ${targetValue} ${columnName}`;
       default:
         return `${columnName} ${operator} ${targetValue}`;
     }

@@ -71,6 +71,34 @@ export const getOpacity = (
   );
 };
 
+// Range and Top/Bottom N rules paint matched cells with the solid rule color
+// unless the rule asks for a gradient explicitly.
+const SOLID_COLOR_COMPARATORS = [
+  ...MultipleValueComparators,
+  Comparator.TopN,
+  Comparator.BottomN,
+];
+
+const isRankComparator = (operator?: Comparator) =>
+  operator === Comparator.TopN || operator === Comparator.BottomN;
+
+/** Colors values among the N highest (TopN) or lowest (BottomN) distinct values. */
+const rankComparator =
+  (top: boolean, targetValue: unknown) =>
+  (value: number, allValues: number[]) => {
+    const numbers = allValues.filter(v => typeof v === 'number');
+    const sortedUnique = Array.from(new Set(numbers)).sort((a, b) =>
+      top ? b - a : a - b,
+    );
+    if (sortedUnique.length === 0) return false;
+    const n = Math.max(1, Math.floor(Number(targetValue)) || 1);
+    const threshold = sortedUnique[Math.min(n - 1, sortedUnique.length - 1)];
+    const matched = top ? value >= threshold : value <= threshold;
+    return matched
+      ? { cutoffValue: threshold, extremeValue: sortedUnique[0] }
+      : false;
+  };
+
 export const getColorFunction = (
   {
     operator,
@@ -257,6 +285,13 @@ export const getColorFunction = (
           ? { cutoffValue: targetValue!, extremeValue: targetValue! }
           : false;
       break;
+    case Comparator.TopN:
+    case Comparator.BottomN:
+      comparatorFunction = rankComparator(
+        operator === Comparator.TopN,
+        targetValue,
+      ) as typeof comparatorFunction;
+      break;
     default:
       comparatorFunction = () => false;
       break;
@@ -279,7 +314,15 @@ export const getColorFunction = (
     if (alpha === undefined || alpha) {
       return addAlpha(
         colorScheme,
-        getOpacity(value, cutoffValue, extremeValue, minOpacity, maxOpacity),
+        useGradient === undefined && SOLID_COLOR_COMPARATORS.includes(operator)
+          ? maxOpacity
+          : getOpacity(
+              value,
+              cutoffValue,
+              extremeValue,
+              minOpacity,
+              maxOpacity,
+            ),
       );
     }
     return colorScheme;
@@ -293,44 +336,46 @@ export const getColorFormatters = memoizeOne(
     theme?: Record<string, any>,
     alpha?: boolean,
   ) =>
-    columnConfig?.reduce(
-      (acc: ColorFormatters, config: ConditionalFormattingConfig) => {
-        let resolvedColorScheme = config.colorScheme;
-        if (
-          theme &&
-          typeof config.colorScheme === 'string' &&
-          config.colorScheme.startsWith('color') &&
-          theme[config.colorScheme]
-        ) {
-          resolvedColorScheme = theme[config.colorScheme] as string;
-        }
+    // Top/Bottom N rules go last so they win over other rules on the same cell
+    // (consumers apply formatters in order, last match wins).
+    [
+      ...(columnConfig ?? []).filter(c => !isRankComparator(c?.operator)),
+      ...(columnConfig ?? []).filter(c => isRankComparator(c?.operator)),
+    ].reduce((acc: ColorFormatters, config: ConditionalFormattingConfig) => {
+      let resolvedColorScheme = config.colorScheme;
+      if (
+        theme &&
+        typeof config.colorScheme === 'string' &&
+        config.colorScheme.startsWith('color') &&
+        theme[config.colorScheme]
+      ) {
+        resolvedColorScheme = theme[config.colorScheme] as string;
+      }
 
-        if (
-          config?.column !== undefined &&
-          (config?.operator === Comparator.None ||
-            (config?.operator !== undefined &&
-              (MultipleValueComparators.includes(config?.operator)
-                ? config?.targetValueLeft !== undefined &&
-                  config?.targetValueRight !== undefined
-                : config?.targetValue !== undefined)))
-        ) {
-          acc.push({
-            column: config?.column,
-            toAllRow: config?.toAllRow,
-            toTextColor: config?.toTextColor,
-            columnFormatting: config?.columnFormatting,
-            objectFormatting: config?.objectFormatting,
-            getColorFromValue: getColorFunction(
-              { ...config, colorScheme: resolvedColorScheme },
-              data.map(row => row[config.column!] as number),
-              alpha,
-            ),
-          });
-        }
-        return acc;
-      },
-      [],
-    ) ?? [],
+      if (
+        config?.column !== undefined &&
+        (config?.operator === Comparator.None ||
+          (config?.operator !== undefined &&
+            (MultipleValueComparators.includes(config?.operator)
+              ? config?.targetValueLeft !== undefined &&
+                config?.targetValueRight !== undefined
+              : config?.targetValue !== undefined)))
+      ) {
+        acc.push({
+          column: config?.column,
+          toAllRow: config?.toAllRow,
+          toTextColor: config?.toTextColor,
+          columnFormatting: config?.columnFormatting,
+          objectFormatting: config?.objectFormatting,
+          getColorFromValue: getColorFunction(
+            { ...config, colorScheme: resolvedColorScheme },
+            data.map(row => row[config.column!] as number),
+            alpha,
+          ),
+        });
+      }
+      return acc;
+    }, []),
 );
 
 export const getReadableTextColor = (

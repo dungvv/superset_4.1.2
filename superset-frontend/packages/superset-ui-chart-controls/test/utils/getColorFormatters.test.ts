@@ -242,6 +242,7 @@ test('getColorFunction NOT_EQUAL', () => {
   expect(colorFunction(50)).toEqual('#FF0000FF');
 });
 
+// Unitel: range rules paint a solid color unless useGradient is set
 test('getColorFunction BETWEEN', () => {
   const colorFunction = getColorFunction(
     {
@@ -254,7 +255,7 @@ test('getColorFunction BETWEEN', () => {
     countValues,
   );
   expect(colorFunction(50)).toBeUndefined();
-  expect(colorFunction(100)).toEqual('#FF000087');
+  expect(colorFunction(100)).toEqual('#FF0000FF');
 });
 
 test('getColorFunction BETWEEN_OR_EQUAL', () => {
@@ -268,7 +269,7 @@ test('getColorFunction BETWEEN_OR_EQUAL', () => {
     },
     countValues,
   );
-  expect(colorFunction(50)).toEqual('#FF00000D');
+  expect(colorFunction(50)).toEqual('#FF0000FF');
   expect(colorFunction(100)).toEqual('#FF0000FF');
   expect(colorFunction(150)).toBeUndefined();
 });
@@ -303,7 +304,7 @@ test('getColorFunction BETWEEN_OR_LEFT_EQUAL', () => {
     },
     countValues,
   );
-  expect(colorFunction(50)).toEqual('#FF00000D');
+  expect(colorFunction(50)).toEqual('#FF0000FF');
   expect(colorFunction(100)).toBeUndefined();
 });
 
@@ -732,7 +733,7 @@ test('correct column config', () => {
   expect(colorFormatters[1].getColorFromValue(400)).toBeUndefined();
 
   expect(colorFormatters[2].column).toEqual('count');
-  expect(colorFormatters[2].getColorFromValue(100)).toEqual('#FF000087');
+  expect(colorFormatters[2].getColorFromValue(100)).toEqual('#FF0000FF');
 });
 
 test('undefined column config', () => {
@@ -951,4 +952,43 @@ test('correct column boolean config', () => {
   expect(colorFormatters[3].column).toEqual('isMember');
   expect(colorFormatters[3].getColorFromValue(true)).toEqual('#FF0000FF');
   expect(colorFormatters[3].getColorFromValue(false)).toEqual('#FF0000FF');
+});
+
+test('getColorFunction TopN / BottomN color the N highest / lowest values', () => {
+  const values = [5, 1, 9, 9, 3, 7];
+  const top = getColorFunction(
+    { operator: Comparator.TopN, targetValue: 2, colorScheme: '#FF0000' },
+    values,
+  );
+  expect(top(9)).toBe('#FF0000FF');
+  expect(top(7)).toBe('#FF0000FF');
+  expect(top(5)).toBeUndefined();
+
+  const bottom = getColorFunction(
+    { operator: Comparator.BottomN, targetValue: 1, colorScheme: '#FF0000' },
+    values,
+  );
+  expect(bottom(1)).toBe('#FF0000FF');
+  expect(bottom(3)).toBeUndefined();
+});
+
+test('getColorFormatters puts TopN / BottomN rules last', () => {
+  const formatters = getColorFormatters(
+    [
+      {
+        operator: Comparator.TopN,
+        targetValue: 1,
+        colorScheme: '#00FF00',
+        column: 'count',
+      },
+      {
+        operator: Comparator.GreaterThan,
+        targetValue: 0,
+        colorScheme: '#FF0000',
+        column: 'sum',
+      },
+    ],
+    mockData,
+  );
+  expect(formatters.map(f => f.column)).toEqual(['sum', 'count']);
 });
