@@ -105,32 +105,41 @@ test('unknown helper with arguments fails like Handlebars', () => {
 test('style template stays inside the chart scope', () => {
   // eslint-disable-next-line global-require
   const { scopedChartCss } = require('../src/Handlebars');
-  expect(scopedChartCss('.a { color: red; } .b:hover { x: 1 }')).toBe(
-    '.a { color: red; } .b:hover { x: 1 }',
+  const scoped = (css: string) => scopedChartCss(css, 'hb-x');
+  const rulesOutsideScope = (out: string) =>
+    out
+      .replace(/@(media|supports)[^{]*\{/g, '')
+      .split('}')
+      .map(part => part.split('{')[0].trim())
+      .filter(Boolean)
+      .flatMap(selectors => selectors.split(','))
+      .filter(sel => !/^\.hb-x(\s|>|$)/.test(sel.trim()));
+
+  // kept, every rule prefixed with the scope
+  const ok = scoped(
+    '.a { color: red; } .b:hover { x: 1 } @media (max-width: 1px) { .c { d: 1 } }',
   );
-  expect(scopedChartCss('@import url(x.css); .a {}')).toBe(null);
-  expect(scopedChartCss('@media (max-width: 1px) { .a { b: 1 } }')).not.toBe(
-    null,
-  );
-  expect(scopedChartCss('@font-face { font-family: x }')).toBe(null);
-  // stylis line comments: the way the previous counter was bypassed
-  expect(scopedChartCss('//{\n} body { display: none }')).toBe(null);
-  expect(scopedChartCss('} body { display: none } .a {')).toBeNull();
-  // unclosed: stylis closes it inside the scope, no escape
-  expect(scopedChartCss('.a { color: red; ')).not.toBeNull();
-  // anything the CSS parser would apply outside the chart is rejected
-  expect(scopedChartCss('/*{*/} body { display: none }')).toBe(null);
-  expect(scopedChartCss('.a { content: "{" } } body { x: 1 } .b {')).toBe(null);
-  // strings / escapes / open comments the parser keeps inside the scope are fine
-  expect(scopedChartCss(".a { content: '}' }")).not.toBe(null);
-  expect(scopedChartCss('.a { content: "x } y" }')).not.toBe(null);
-  expect(scopedChartCss('.a { color: red } /* open } body { x: 1 }')).not.toBe(
-    null,
-  );
-  // normal CSS, comments and plain strings are kept
+  expect(ok).toContain('.hb-x .a{color:red;}');
+  expect(rulesOutsideScope(ok)).toEqual([]);
   expect(
-    scopedChartCss('/* c */ .a { font-family: "Inter", \'Arial\'; }'),
-  ).toBe('/* c */ .a { font-family: "Inter", \'Arial\'; }');
+    scoped('/* c */ .a { content: \'}\'; font-family: "Inter" }'),
+  ).not.toBe(null);
+  expect(scoped('> .direct { x: 1 }')).toMatch(/\.hb-x ?>\.direct/);
+
+  // anything that would apply outside the chart: dropped
+  [
+    '} body { display: none } .a {',
+    '/*{*/} body { display: none }',
+    '//{\n} body { display: none }',
+    '.a { content: "{" } } body { x: 1 } .b {',
+    '~ div { display: none }',
+    '+ div { display: none }',
+    '&:hover { x: 1 }',
+    '@import url(x.css); .a {}',
+    '@font-face { font-family: x }',
+    '@keyframes k { from { x: 1 } }',
+    'label: x; } body { x: 1 } .a {',
+  ].forEach(css => expect(scoped(css)).toBe(null));
 });
 
 test('style template rules are prefixed with the chart class', () => {
@@ -149,15 +158,13 @@ test('style template rules are prefixed with the chart class', () => {
       }}
     />,
   );
-  const rules = Array.from(document.styleSheets).flatMap(sheet =>
-    Array.from(sheet.cssRules).map(rule => rule.cssText),
-  );
-  const css = [
-    ...rules,
-    ...Array.from(document.querySelectorAll('style')).map(el => el.textContent),
-  ].join('\n');
-  expect(css).toMatch(/\.css-[\w-]+ body ?\{ ?display: ?none;? ?\}/);
-  expect(css).toMatch(/\.css-[\w-]+ \.x ?\{ ?color: ?blue;? ?\}/);
-  // no rule whose selector is the bare page body
-  expect(rules.some(r => /^body ?\{/.test(r))).toBe(false);
+  const css = Array.from(document.querySelectorAll('style'))
+    .map(el => el.textContent || '')
+    .join('\n');
+  expect(css).toMatch(/\.hb-chart-\w+ body\{display:none;\}/);
+  expect(css).toMatch(/\.hb-chart-\w+ \.x\{color:blue;\}/);
+  // the scope class is on the chart container
+  expect(document.querySelector('[class*="hb-chart-"]')).not.toBeNull();
+  // no rule of the chart CSS targets the bare page body
+  expect(css).not.toMatch(/(^|\})body\{/);
 });

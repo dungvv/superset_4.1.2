@@ -17,49 +17,58 @@
  * under the License.
  */
 import { styled } from '@apache-superset/core/theme';
-import { createRef } from 'react';
+import { createRef, useMemo } from 'react';
+// stylis: the CSS parser Emotion also uses (dependency of @emotion/cache)
+// eslint-disable-next-line import/no-extraneous-dependencies
+import { compile, serialize, stringify } from 'stylis';
 import { HandlebarsViewer } from './components/Handlebars/HandlebarsViewer';
 import { HandlebarsProps, HandlebarsStylesProps } from './types';
 
-// stylis is the CSS parser Emotion uses (dependency of @emotion/cache)
-// eslint-disable-next-line import/no-extraneous-dependencies
-import { compile } from 'stylis';
-
 type CssNode = { type: string; props: string[] | string; children: unknown };
 
-const SCOPE = '.__chart_scope__';
 const NESTING_AT_RULES = new Set(['@media', '@supports']);
 
-const insideScope = (nodes: CssNode[]): boolean =>
+/**
+ * True when every rule of the compiled CSS targets the chart element itself
+ * or its descendants / children: `.scope`, `.scope x`, `.scope > x`.
+ * Siblings (`.scope ~ x`, `.scope + x`), pseudo-classes on the scope and
+ * at-rules other than @media / @supports make it false.
+ */
+const insideScope = (nodes: CssNode[], scope: string): boolean =>
   nodes.every(node => {
     if (node.type === 'rule') {
-      return (node.props as string[]).every(
-        selector => selector === SCOPE || selector.startsWith(`${SCOPE} `),
-      );
+      return (node.props as string[]).every(selector => {
+        if (!selector.startsWith(scope)) return false;
+        const rest = selector.slice(scope.length);
+        return rest === '' || /^(\s+(?![~+>\s])|\s*>\s*)\S/.test(rest);
+      });
     }
     if (NESTING_AT_RULES.has(node.type)) {
-      return insideScope(node.children as CssNode[]);
+      return insideScope(node.children as CssNode[], scope);
     }
-    return node.type === 'comm';
+    return node.type === 'comm' || node.type === 'decl';
   });
 
 /**
- * The chart's own CSS (style template), or null (CSS dropped) when any part
- * of it would apply outside the chart. The check uses the parser Emotion
- * itself applies (stylis): the CSS is compiled under a marker scope and every
- * resulting rule must stay inside it, so comment or string tricks such as
- * `//{` + newline + `} body {...}` cannot slip past it. At-rules other than
- * @media / @supports (@import, @font-face, @keyframes...) are rejected.
+ * The chart's own CSS (style template) scoped to `scopeClass`, or null (CSS
+ * dropped) when any rule would apply outside the chart. The CSS is parsed
+ * once with stylis under the scope; the checked syntax tree is what gets
+ * serialized and applied, so no other parser can read it differently.
  */
-export const scopedChartCss = (css: string): string | null => {
+export const scopedChartCss = (
+  css: string,
+  scopeClass: string,
+): string | null => {
+  const scope = `.${scopeClass}`;
   try {
-    return insideScope(compile(`${SCOPE}{${css}}`)) ? css : null;
+    const nodes = compile(`${scope}{${css}}`);
+    return insideScope(nodes, scope) ? serialize(nodes, stringify) : null;
   } catch {
     return null;
   }
 };
 
-const Styles = styled.div<HandlebarsStylesProps & { chartCss: string }>`
+const Styles = styled.div<HandlebarsStylesProps>`
   padding: ${({ theme }) => theme.sizeUnit * 4}px;
   border-radius: ${({ theme }) => theme.borderRadius}px;
   height: ${({ height }) => height}px;
@@ -67,24 +76,29 @@ const Styles = styled.div<HandlebarsStylesProps & { chartCss: string }>`
   overflow: auto;
   /* position: fixed elements of the chart CSS stay inside the chart box */
   contain: paint;
-  /* the style template, nested under this chart's class by Emotion */
-  ${({ chartCss }) => chartCss}
 `;
 
 export default function Handlebars(props: HandlebarsProps) {
   const { data, height, width, formData } = props;
-  // The style template is applied by Emotion, scoped to this chart, and not
-  // appended to the template as a <style> block: the template output is
-  // sanitized, and the sanitizer strips <style> blocks.
-  const chartCss = scopedChartCss(formData.styleTemplate || '') ?? '';
   const templateSource = formData.handlebarsTemplate
     ? formData.handlebarsTemplate
     : '{{data}}';
+  // The style template is not appended to the template (its output is
+  // sanitized, which strips <style>): it is scoped to this chart's own class
+  // and rendered as the text of a <style> element.
+  const scopeClass = useMemo(
+    () => `hb-chart-${Math.random().toString(36).slice(2, 10)}`,
+    [],
+  );
+  const chartCss = formData.styleTemplate
+    ? scopedChartCss(formData.styleTemplate, scopeClass)
+    : null;
 
   const rootElem = createRef<HTMLDivElement>();
 
   return (
-    <Styles ref={rootElem} height={height} width={width} chartCss={chartCss}>
+    <Styles ref={rootElem} className={scopeClass} height={height} width={width}>
+      {chartCss && <style>{chartCss}</style>}
       <HandlebarsViewer data={{ data }} templateSource={templateSource} />
     </Styles>
   );

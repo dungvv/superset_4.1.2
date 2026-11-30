@@ -16,7 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-// stylis 4 ships no type declarations; only compile() is used here
+// stylis 4 ships no type declarations; only what is used here
 declare module 'stylis' {
   export function compile(css: string): any[];
+  export function serialize(nodes: any[], callback: any): string;
+  export const stringify: any;
 }

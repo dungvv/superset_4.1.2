@@ -44,7 +44,7 @@ const fixtures: {
       expect(renderTemplate(Handlebars, f.template, context)).toBe(expected);
       // the chart's CSS is kept, not dropped by the scope check
       if (f.style) {
-        expect(scopedChartCss(f.style)).not.toBeNull();
+        expect(scopedChartCss(f.style, 'hb-x')).not.toBeNull();
       }
     },
   );
