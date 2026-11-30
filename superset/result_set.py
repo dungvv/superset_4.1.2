@@ -18,6 +18,7 @@
 
 import datetime
 import logging
+from decimal import Decimal
 from typing import Any, Optional
 
 import numpy as np
@@ -61,6 +62,28 @@ def dedup(l: list[str], suffix: str = "__", case_sensitive: bool = True) -> list
 
 def stringify(obj: Any) -> str:
     return json.dumps(obj, default=json.json_iso_dttm_ser)
+
+
+def mixed_numbers_to_float(values: list[Any]) -> Optional[pa.Array]:
+    """
+    A float array when every value is a number (or None), else None.
+
+    Oracle returns an unconstrained NUMBER as int for whole values and Decimal
+    for the others; pyarrow cannot put both in one array, and the string
+    fallback breaks every metric computed in pandas (pivot mean, rolling...).
+    ponytail: float keeps ~15 significant digits; a column mixing ints and
+    Decimals beyond that loses precision (pure int columns are not affected).
+    """
+    if not any(v is not None for v in values):
+        return None
+    if all(
+        v is None or (isinstance(v, (int, float, Decimal)) and not isinstance(v, bool))
+        for v in values
+    ):
+        return pa.array(
+            [None if v is None else float(v) for v in values], type=pa.float64()
+        )
+    return None
 
 
 def stringify_values(array: NDArray[Any]) -> NDArray[Any]:
@@ -184,6 +207,10 @@ class SupersetResultSet:
                 TypeError,  # this is super hackey,
                 # https://issues.apache.org/jira/browse/ARROW-7855
             ):
+                numbers = mixed_numbers_to_float(array[column].tolist())
+                if numbers is not None:
+                    pa_data.append(numbers)
+                    continue
                 # attempt serialization of values as strings
                 stringified_arr = stringify_values(array[column])
                 pa_data.append(pa.array(stringified_arr.tolist()))

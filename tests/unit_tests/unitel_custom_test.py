@@ -395,3 +395,24 @@ def test_accessible_chart_name_uses_dao_filter(mocker) -> None:
     assert accessible_chart_name(None) is None
     find.return_value = mocker.Mock(slice_name="Tỷ lệ")
     assert accessible_chart_name(12) == "Tỷ lệ"
+
+
+def test_result_set_oracle_mixed_int_decimal_is_float() -> None:
+    """Oracle NUMBER: int for 100, Decimal for 98.27 -> one float column."""
+    from decimal import Decimal
+
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.result_set import SupersetResultSet
+
+    rows = [("a", 100), ("b", Decimal("98.27")), ("c", None)]
+    description = [
+        ("LABEL", "str", None, None, None, None, True),
+        ("PCT", "number", None, None, None, None, True),
+    ]
+    df = SupersetResultSet(rows, description, OracleEngineSpec).to_pandas_df()
+    assert str(df["PCT"].dtype) == "float64"
+    assert df["PCT"].tolist()[:2] == [100.0, 98.27]
+    # a real mix of numbers and text still falls back to strings
+    rows = [("a", 1), ("b", "x")]
+    df = SupersetResultSet(rows, description, OracleEngineSpec).to_pandas_df()
+    assert df["PCT"].tolist() == ["1", "x"]
