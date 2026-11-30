@@ -1,5 +1,5 @@
 # Superset 6.1.0 (Unitel) on /opt/superset_6.1.0, next to the old 4.1.2 stack.
-# App on 8080, flower on 8082; Postgres and Redis are private to this stack.
+# App on 8080, flower on 127.0.0.1:8082 (SSH tunnel); Postgres and Redis are private to this stack.
 # Compose v2.6+ syntax (no include:). Copy this file and .env.example to the
 # server, fill .env (chmod 600), add superset_config.py and assets/.
 name: superset6
@@ -36,8 +36,11 @@ services:
   db:
     image: postgres:15
     container_name: superset6_db
-    env_file: .env
+    # only what Postgres needs, not the SMTP/SMS/secret key of .env
     environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       TZ: Asia/Ho_Chi_Minh
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
@@ -120,9 +123,11 @@ services:
   superset-worker-flower:
     <<: *superset
     container_name: superset6_flower
-    # Flower can control Celery tasks: always behind a password
-    command: ["sh", "-c", "celery --app=superset.tasks.celery_app:app flower --basic-auth=$${FLOWER_USER}:$${FLOWER_PASSWORD}"]
-    ports: ["8082:5555"]
+    # Flower can control Celery tasks: refuses to start without a password,
+    # and listens on the server's loopback only. From your machine:
+    #   ssh -L 8082:127.0.0.1:8082 <server>  then open http://localhost:8082
+    command: ["sh", "-c", "celery --app=superset.tasks.celery_app:app flower --basic-auth=$${FLOWER_USER:?}:$${FLOWER_PASSWORD:?}"]
+    ports: ["127.0.0.1:8082:5555"]
 
 volumes:
   superset_home:
