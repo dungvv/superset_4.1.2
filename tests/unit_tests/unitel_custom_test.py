@@ -75,3 +75,73 @@ def test_untyped_oracle_column_compares_as_timestamp() -> None:
     # an explicit python_date_format still wins
     formatted = TableColumn(python_date_format="%Y-%m-%d")
     assert oracle.dttm_sql_literal(dttm, formatted) == "'2023-01-01'"
+
+
+@pytest.mark.parametrize(
+    "roles,alpha,view_all",
+    [
+        (["Admin"], False, True),
+        (["Alpha"], True, True),
+        (["grp_alpha", "sql_lab"], True, True),
+        (["Gamma"], False, True),
+        (["GRP_GAMMA"], False, True),
+        (["SFTITSTAFF", "sql_lab"], False, False),
+        # substring matches used to grant view-all in the 4.1.2 filter
+        (["not_gamma"], False, False),
+        ([], False, False),
+    ],
+)
+def test_unitel_role_model(
+    mocker: Any, roles: list[str], alpha: bool, view_all: bool
+) -> None:
+    from superset import security_manager
+
+    role_objs = [mocker.MagicMock(name=r) for r in roles]
+    for obj, name in zip(role_objs, roles, strict=True):
+        obj.name = name
+    mocker.patch.object(security_manager, "get_user_roles", return_value=role_objs)
+    mocker.patch.object(security_manager, "is_guest_user", return_value=False)
+    mocker.patch("superset.security.manager.g", user=mocker.MagicMock())
+    mocker.patch(
+        "superset.security.manager.get_conf",
+        return_value={"AUTH_ROLE_ADMIN": "Admin"},
+    )
+    assert security_manager.is_alpha() is alpha
+    assert security_manager.can_view_all_dashboards() is view_all
+
+
+def test_guest_user_is_never_alpha(mocker: Any) -> None:
+    from superset import security_manager
+
+    gamma = mocker.MagicMock()
+    gamma.name = "Gamma"
+    mocker.patch.object(security_manager, "get_user_roles", return_value=[gamma])
+    mocker.patch.object(security_manager, "is_guest_user", return_value=True)
+    mocker.patch("superset.security.manager.g", user=mocker.MagicMock())
+    mocker.patch(
+        "superset.security.manager.get_conf",
+        return_value={"AUTH_ROLE_ADMIN": "Admin"},
+    )
+    assert security_manager.can_view_all_dashboards() is False
+
+
+def test_custom_auth_uses_partner_role_codes(mocker: Any) -> None:
+    from superset_custom_auth import ExternalAPIAuthManager
+
+    sm = object.__new__(ExternalAPIAuthManager)  # skip appbuilder wiring
+    mocker.patch("superset.security.manager.g", user=mocker.MagicMock())
+    mocker.patch(
+        "superset.security.manager.get_conf",
+        return_value={"AUTH_ROLE_ADMIN": "Admin"},
+    )
+    mocker.patch.object(ExternalAPIAuthManager, "get_user_roles", return_value=[])
+    mocker.patch.object(
+        ExternalAPIAuthManager, "_role_names_lower", return_value={"grp_alpha"}
+    )
+    mocker.patch.object(ExternalAPIAuthManager, "is_guest_user", return_value=False)
+    mocker.patch("superset_custom_auth.g", user=mocker.MagicMock())
+    assert sm.is_alpha() is True
+    assert sm.can_view_all_dashboards() is True
+
+    mocker.patch.object(ExternalAPIAuthManager, "is_guest_user", return_value=True)
+    assert sm.is_alpha() is False
