@@ -126,6 +126,11 @@ def render_sms_content(template: str, row: dict[str, Any]) -> str:
     return f"{SMS_ALERT_ICON} {body}".strip()
 
 
+def _mask_msisdn(msisdn: str) -> str:
+    """Phone numbers stay out of info logs: keep the last 3 digits."""
+    return f"***{msisdn[-3:]}" if len(msisdn) > 3 else "***"
+
+
 def parse_msisdns(target: str) -> list[str]:
     """Phone numbers of the recipient, each one once (+856... and 856... are the
     same number), in the order they were typed."""
@@ -208,11 +213,13 @@ class SmsClient:
                     timeout=REQUEST_TIMEOUT,
                 )
                 logger.info(
-                    "SMS response [%s][attempt=%s]: %s",
-                    msisdn,
+                    "SMS response [%s][attempt=%s]: HTTP %s, %s bytes",
+                    _mask_msisdn(msisdn),
                     attempt + 1,
-                    response.text,
+                    response.status_code,
+                    len(response.text or ""),
                 )
+                logger.debug("SMS response body: %s", response.text)
                 body = (response.text or "").lower()
                 if attempt == 0 and (
                     response.status_code == 401 or "token expired" in body
