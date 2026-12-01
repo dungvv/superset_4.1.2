@@ -544,16 +544,21 @@ def test_unparseable_oracle_expression_runs_as_written(mocker, app_context) -> N
     expr = "CAST(TO_NUMBER(TRIM(X) DEFAULT 0 ON CONVERSION ERROR) AS NUMBER(20,2))"
     database = Database(database_name="ora", sqlalchemy_uri="oracle://")
     table = SqlaTable(database=database, table_name="t")
-    assert table._process_select_expression(expr, 1, "oracle", "", None) == expr
-    # a subquery is never let through unparsed
+    select = table._process_select_expression
+    assert select(expr, 1, "oracle", "", None, allow_unparsed=True) == f"({expr})"
+    # never for WHERE / HAVING (default), next to the RLS predicates
     with pytest.raises(SupersetParseError):
-        table._process_select_expression(
-            "(SELECT p FROM secret) DEFAULT 0 ON CONVERSION ERROR",
-            1,
-            "oracle",
-            "",
-            None,
-        )
+        select(expr, 1, "oracle", "", None)
+    # nothing that could escape its place or hide the rest of the query
+    for bad in (
+        "(SELECT p FROM secret) DEFAULT 0 ON CONVERSION ERROR",
+        "TO_NUMBER(x DEFAULT 0 ON CONVERSION ERROR)) OR (1=1",
+        "TO_NUMBER(x DEFAULT 0 ON CONVERSION ERROR) --",
+        "TO_NUMBER(x DEFAULT 0 ON CONVERSION ERROR) /* x */",
+        "TO_NUMBER(x DEFAULT '0 ON CONVERSION ERROR)",
+    ):
+        with pytest.raises(SupersetParseError):
+            select(bad, 1, "oracle", "", None, allow_unparsed=True)
 
     conn = mocker.MagicMock()
     mocker.patch.object(database, "get_raw_connection", return_value=nullcontext(conn))
@@ -582,4 +587,6 @@ def test_unparseable_oracle_orderby_runs_as_written() -> None:
         database=Database(database_name="ora", sqlalchemy_uri="oracle://"),
         table_name="t",
     )
-    assert table._process_orderby_expression(expr, 1, "oracle", "", None) == expr
+    assert table._process_orderby_expression(expr, 1, "oracle", "", None) == (
+        f"({expr})"
+    )

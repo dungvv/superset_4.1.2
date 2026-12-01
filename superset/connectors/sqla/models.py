@@ -1583,6 +1583,7 @@ class SqlaTable(
                         engine=self.database.backend,
                         schema=self.schema,
                         template_processor=template_processor,
+                        allow_unparsed=True,
                     )
                 except SupersetSecurityException as ex:
                     raise QueryObjectValidationError(ex.message) from ex
@@ -1645,6 +1646,7 @@ class SqlaTable(
                     engine=self.database.backend,
                     schema=self.schema,
                     template_processor=template_processor,
+                    allow_unparsed=True,
                 )
             except SupersetSecurityException as ex:
                 raise QueryObjectValidationError(ex.message) from ex

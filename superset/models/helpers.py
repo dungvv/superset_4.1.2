@@ -946,24 +946,39 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         error: SupersetParseError,
     ) -> str:
         """
-        An adhoc expression sqlglot cannot parse but the database runs fine,
-        e.g. Oracle `TO_NUMBER(x DEFAULT 0 ON CONVERSION ERROR)`. Without a
-        SELECT or `;` it cannot hold a subquery or a second statement, so it is
-        used as written, as in 4.1.2; anything else keeps failing to parse.
+        An adhoc column / metric / ORDER BY expression sqlglot cannot parse but
+        the database runs fine, e.g. Oracle `TO_NUMBER(x DEFAULT 0 ON
+        CONVERSION ERROR)`, is used as written, as in 4.1.2. Never used for
+        WHERE / HAVING (next to the RLS predicates). It must not contain a
+        SELECT, `;` or a comment, its quotes and parentheses must balance, and it
+        is wrapped in parentheses so it cannot escape its place in the query.
         """
         if template_processor and expression:
             expression = template_processor.process_template(expression)
-        if expression and not re.search(r"\bselect\b|;", expression, re.IGNORECASE):
-            return expression.strip()
-        raise error
+        if not expression or re.search(
+            r"\bselect\b|;|--|/\*|\*/", expression, re.IGNORECASE
+        ):
+            raise error
+        depth, in_quote = 0, False
+        for char in expression:
+            if char == "'":
+                in_quote = not in_quote
+            elif not in_quote and char in "()":
+                depth += 1 if char == "(" else -1
+                if depth < 0:
+                    raise error
+        if depth or in_quote:
+            raise error
+        return f"({expression.strip()})"
 
-    def _process_select_expression(
+    def _process_select_expression(  # pylint: disable=too-many-arguments
         self,
         expression: Optional[str],
         database_id: int,
         engine: str,
         schema: str,
         template_processor: Optional[BaseTemplateProcessor],
+        allow_unparsed: bool = False,
     ) -> Optional[str]:
         """
         Validate and process an adhoc expression used as a column or metric.
@@ -984,6 +999,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 template_processor=template_processor,
             )
         except SupersetParseError as ex:
+            if not allow_unparsed:
+                raise
             return self._unparsed_expression(raw, template_processor, ex)
 
         if processed:
@@ -2149,6 +2166,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     engine=self.database.backend,
                     schema=self.schema,
                     template_processor=template_processor,
+                    allow_unparsed=True,
                 )
 
             sqla_metric = literal_column(expression)
@@ -2935,6 +2953,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             engine=self.database.backend,
                             schema=self.schema,
                             template_processor=template_processor,
+                            allow_unparsed=True,
                         )
                         outer = literal_column(f"({selected})")
                         outer = self.make_sqla_column_compatible(outer, selected)
@@ -2976,6 +2995,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     engine=self.database.backend,
                     schema=self.schema,
                     template_processor=template_processor,
+                    allow_unparsed=True,
                 )
 
                 select_exprs.append(
