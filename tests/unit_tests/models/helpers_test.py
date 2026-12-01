@@ -2011,3 +2011,36 @@ def test_filter_by_verbose_name_resolves_to_column(
     assert "WHERE" in sql, f"Expected WHERE clause, got SQL: {sql}"
     assert "country_code" in sql, f"Expected filter on 'country_code', got SQL: {sql}"
     assert "'US'" in sql, f"Expected filter value 'US', got SQL: {sql}"
+
+
+def test_adhoc_column_named_like_dataset_column(database: Database) -> None:
+    """
+    An adhoc SQL column whose expression is exactly a dataset column name
+    selects that (quoted) column, as in 4.1.2, instead of being reparsed:
+    "FIC BALANCE" must not become `FIC AS BALANCE`.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="FIC BALANCE"),
+            TableColumn(column_name="SUM(AMOUNT)"),
+        ],
+    )
+    result = table.get_sqla_query(
+        columns=[
+            {"expressionType": "SQL", "label": "FIC", "sqlExpression": "FIC BALANCE"},
+            {"expressionType": "SQL", "label": "TOTAL", "sqlExpression": "SUM(AMOUNT)"},
+        ],
+        metrics=[],
+        extras={},
+        filter=[],
+        granularity=None,
+        is_timeseries=False,
+    )
+    sql = str(result.sqla_query.compile(compile_kwargs={"literal_binds": True}))
+    assert '"FIC BALANCE" AS "FIC"' in sql
+    assert '"SUM(AMOUNT)" AS "TOTAL"' in sql

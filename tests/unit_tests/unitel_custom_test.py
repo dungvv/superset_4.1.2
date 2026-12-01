@@ -489,3 +489,97 @@ def test_send_scheduled_dashboard_report(mocker, app_context) -> None:
     args, kwargs = send.call_args
     assert args[0] == "boss@x.vn"
     assert kwargs["cc"] == "cc@x.vn"
+
+
+def test_single_statement_runs_as_written(mocker, app_context) -> None:
+    """sqlglot must not regenerate Oracle SQL before it runs (ORA-00905 etc)."""
+    from contextlib import nullcontext
+
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.models.core import Database
+
+    database = Database(database_name="ora", sqlalchemy_uri="oracle://")
+    conn = mocker.MagicMock()
+    mocker.patch.object(database, "get_raw_connection", return_value=nullcontext(conn))
+    mocker.patch.object(
+        database, "get_sqla_engine", return_value=nullcontext(mocker.MagicMock())
+    )
+    executed = mocker.patch.object(OracleEngineSpec, "execute")
+    mocker.patch.object(OracleEngineSpec, "fetch_data", return_value=[])
+
+    sql = (
+        "SELECT * FROM t WHERE d >= DATE '2026-01-01' "
+        "AND x = TO_DATE('2026-07-01T00:00:00', 'YYYY-MM-DD\"T\"HH24:MI:SS');\n"
+    )
+    database._execute_sql_with_mutation_and_logging(sql, fetch_last_result=True)
+    assert executed.call_args.args[1] == sql.strip(" \n;")
+
+    executed.reset_mock()
+    database._execute_sql_with_mutation_and_logging("SELECT 1; SELECT 2")
+    assert executed.call_count == 2
+
+
+def test_typed_oracle_string_column_keeps_plain_literal() -> None:
+    from datetime import datetime
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    oracle = SqlaTable(database=Database(sqlalchemy_uri="oracle://"))
+    literal = oracle.dttm_sql_literal(
+        datetime(2026, 11, 30), TableColumn(type="STRING")
+    )
+    assert literal == "'2026-11-30 00:00:00.000000'"
+
+
+def test_unparseable_oracle_expression_runs_as_written(mocker, app_context) -> None:
+    """sqlglot cannot parse DEFAULT ON CONVERSION ERROR; 4.1.2 ran it as is."""
+    from contextlib import nullcontext
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.exceptions import SupersetParseError
+    from superset.models.core import Database
+
+    expr = "CAST(TO_NUMBER(TRIM(X) DEFAULT 0 ON CONVERSION ERROR) AS NUMBER(20,2))"
+    database = Database(database_name="ora", sqlalchemy_uri="oracle://")
+    table = SqlaTable(database=database, table_name="t")
+    assert table._process_select_expression(expr, 1, "oracle", "", None) == expr
+    # a subquery is never let through unparsed
+    with pytest.raises(SupersetParseError):
+        table._process_select_expression(
+            "(SELECT p FROM secret) DEFAULT 0 ON CONVERSION ERROR",
+            1,
+            "oracle",
+            "",
+            None,
+        )
+
+    conn = mocker.MagicMock()
+    mocker.patch.object(database, "get_raw_connection", return_value=nullcontext(conn))
+    mocker.patch.object(
+        database, "get_sqla_engine", return_value=nullcontext(mocker.MagicMock())
+    )
+    executed = mocker.patch.object(OracleEngineSpec, "execute")
+    mocker.patch.object(OracleEngineSpec, "fetch_data", return_value=[])
+    sql = "SELECT " + expr + " AS v FROM t"  # noqa: S608
+    database._execute_sql_with_mutation_and_logging(sql, fetch_last_result=True)
+    assert executed.call_args.args[1] == sql
+
+
+def test_oracle_orders_by_select_alias() -> None:
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+
+    assert OracleEngineSpec.allows_hidden_cc_in_orderby
+
+
+def test_unparseable_oracle_orderby_runs_as_written() -> None:
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    expr = "ROUND(SUM(TO_NUMBER(TRIM(X) DEFAULT 0 ON CONVERSION ERROR)), 0)"
+    table = SqlaTable(
+        database=Database(database_name="ora", sqlalchemy_uri="oracle://"),
+        table_name="t",
+    )
+    assert table._process_orderby_expression(expr, 1, "oracle", "", None) == expr

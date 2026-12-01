@@ -685,7 +685,22 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         :return: Tuple of (cursor, rows, description) where rows and description
         are None if not fetching.
         """
-        script = SQLScript(sql, self.db_engine_spec.engine)
+        from superset.exceptions import SupersetParseError
+
+        # A single statement runs as written, like 4.1.2 did: regenerating it
+        # with sqlglot rewrites dialect syntax it does not round-trip (Oracle
+        # DATE literals, TO_DATE formats, PIVOT). SQL sqlglot cannot parse at
+        # all (e.g. DEFAULT ON CONVERSION ERROR) also goes as one statement;
+        # the driver rejects more than one.
+        try:
+            parsed = SQLScript(sql, self.db_engine_spec.engine).statements
+        except SupersetParseError:
+            parsed = [None]  # type: ignore[list-item]
+        statements = (
+            [statement.format() for statement in parsed]
+            if len(parsed) > 1
+            else [sql.strip(" \t\r\n;")] * len(parsed)
+        )
 
         with self.get_sqla_engine(catalog=catalog, schema=schema) as engine:
             engine_url = engine.url
@@ -707,11 +722,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             rows = None
             description = None
 
-            for i, statement in enumerate(script.statements):
-                sql_ = self.mutate_sql_based_on_config(
-                    statement.format(),
-                    is_split=True,
-                )
+            for i, statement in enumerate(statements):
+                sql_ = self.mutate_sql_based_on_config(statement, is_split=True)
                 _log_query(sql_)
 
                 with event_logger.log_context(
@@ -722,7 +734,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                     self.db_engine_spec.execute(cursor, sql_, self)
 
                 # Fetch results from last statement if requested
-                if fetch_last_result and i == len(script.statements) - 1:
+                if fetch_last_result and i == len(statements) - 1:
                     # Capture cursor.description while it's still valid
                     description = cursor.description
                     rows = self.db_engine_spec.fetch_data(cursor)

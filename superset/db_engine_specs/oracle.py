@@ -42,6 +42,10 @@ class OracleEngineSpec(BaseEngineSpec):
         "docs_url": "https://cx-oracle.readthedocs.io/en/latest/user_guide/installation.html",
     }
     force_column_alias_quotes = True
+    # ORDER BY the select alias: SQLAlchemy 1.4.54 renders the whole metric
+    # expression on Oracle, and aggregates ordered by an aggregate fail
+    # (ORA-00935, e.g. SUM(x) KEEP (DENSE_RANK FIRST ...)).
+    allows_hidden_cc_in_orderby = True
     max_column_name_length = 128
     supports_multivalues_insert = True
 

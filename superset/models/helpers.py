@@ -82,6 +82,7 @@ from superset.exceptions import (
     QueryObjectValidationError,
     SupersetErrorException,
     SupersetErrorsException,
+    SupersetParseError,
     SupersetSecurityException,
     SupersetSyntaxErrorException,
 )
@@ -938,6 +939,24 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 raise QueryObjectValidationError(ex.message) from ex
         return expression
 
+    @staticmethod
+    def _unparsed_expression(
+        expression: Optional[str],
+        template_processor: Optional[BaseTemplateProcessor],
+        error: SupersetParseError,
+    ) -> str:
+        """
+        An adhoc expression sqlglot cannot parse but the database runs fine,
+        e.g. Oracle `TO_NUMBER(x DEFAULT 0 ON CONVERSION ERROR)`. Without a
+        SELECT or `;` it cannot hold a subquery or a second statement, so it is
+        used as written, as in 4.1.2; anything else keeps failing to parse.
+        """
+        if template_processor and expression:
+            expression = template_processor.process_template(expression)
+        if expression and not re.search(r"\bselect\b|;", expression, re.IGNORECASE):
+            return expression.strip()
+        raise error
+
     def _process_select_expression(
         self,
         expression: Optional[str],
@@ -952,16 +971,22 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         This requires prefixing the expression with a dummy SELECT statement, so it can
         be properly parsed and validated.
         """
+        raw = expression
         if expression:
             expression = f"SELECT {expression}"
 
-        if processed := self._process_sql_expression(
-            expression=expression,
-            database_id=database_id,
-            engine=engine,
-            schema=schema,
-            template_processor=template_processor,
-        ):
+        try:
+            processed = self._process_sql_expression(
+                expression=expression,
+                database_id=database_id,
+                engine=engine,
+                schema=schema,
+                template_processor=template_processor,
+            )
+        except SupersetParseError as ex:
+            return self._unparsed_expression(raw, template_processor, ex)
+
+        if processed:
             prefix, expression = re.split(
                 r"SELECT\s+",
                 processed,
@@ -986,16 +1011,22 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         This requires prefixing the expression with a dummy SELECT statement, so it can
         be properly parsed and validated.
         """
+        raw = expression
         if expression:
             expression = f"SELECT 1 ORDER BY {expression}"
 
-        if processed := self._process_sql_expression(
-            expression=expression,
-            database_id=database_id,
-            engine=engine,
-            schema=schema,
-            template_processor=template_processor,
-        ):
+        try:
+            processed = self._process_sql_expression(
+                expression=expression,
+                database_id=database_id,
+                engine=engine,
+                schema=schema,
+                template_processor=template_processor,
+            )
+        except SupersetParseError as ex:
+            return self._unparsed_expression(raw, template_processor, ex)
+
+        if processed:
             prefix, expression = re.split(
                 r"ORDER\s+BY",
                 processed,
@@ -2391,8 +2422,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         # Oracle cannot implicitly parse ISO string literals (ORA-01843), so
         # untyped columns without a date format (e.g. from virtual datasets)
-        # are compared as TIMESTAMP.
-        if self.db_engine_spec.engine == "oracle":
+        # are compared as TIMESTAMP. Typed columns (e.g. STRING) keep the plain
+        # literal, as in 4.1.2.
+        if self.db_engine_spec.engine == "oracle" and not col.type:
             if sql := self.db_engine_spec.convert_dttm(
                 "TIMESTAMP", dttm, db_extra=self.db_extra
             ):
@@ -2922,6 +2954,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 if is_adhoc_column(selected):
                     _sql = selected["sqlExpression"]
                     _column_label = selected["label"]
+                    # An adhoc expression that is exactly a dataset column name
+                    # (e.g. "FIC BALANCE", "SUM(AMOUNT)" of a virtual dataset)
+                    # selects that column, as in 4.1.2.
+                    if _sql in columns_by_name:
+                        select_exprs.append(
+                            self.convert_tbl_column_to_sqla_col(
+                                columns_by_name[_sql],
+                                template_processor=template_processor,
+                                label=_column_label,
+                            )
+                        )
+                        continue
                 elif isinstance(selected, str):
                     _sql = quote(selected)
                     _column_label = selected
