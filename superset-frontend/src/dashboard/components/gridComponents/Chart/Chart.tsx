@@ -523,20 +523,8 @@ const Chart = (props: ChartProps) => {
         !isPivot &&
         actualRowCount !== undefined &&
         actualRowCount >= streamingThreshold;
-      let filename: string | undefined;
-      if (shouldUseStreaming) {
-        const now = new Date();
-        const date = now.toISOString().slice(0, 10);
-        const time = now.toISOString().slice(11, 19).replace(/:/g, '');
-        const timestamp = `_${date}_${time}`;
-        const chartName =
-          sliceSliceName || (formData as JsonObject).viz_type || 'chart';
-        const safeChartName = (chartName as string).replace(
-          /[^a-zA-Z0-9_-]/g,
-          '_',
-        );
-        filename = `${safeChartName}${timestamp}.csv`;
-      }
+      // filename is left to the server so it matches non-streaming downloads
+      const filename: string | undefined = undefined;
       const baseOwnState =
         (dataMask[props.id]?.ownState as Record<string, unknown>) || {};
       const state = getChartStateWithFallback(

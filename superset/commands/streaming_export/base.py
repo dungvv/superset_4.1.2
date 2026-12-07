@@ -155,6 +155,8 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         """Execute query with streaming and yield CSV chunks."""
         start_time = time.time()
         total_bytes = 0
+        # Oracle (ORA-00933) and others reject a trailing ';' sent through the driver
+        sql = sql.strip().rstrip(";").rstrip()
 
         with db.session() as session:
             # Merge database to prevent DetachedInstanceError

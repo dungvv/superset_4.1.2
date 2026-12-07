@@ -63,6 +63,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+EXCEL_MAX_DATA_ROWS = 1_048_576 - 50
+
+
 def accessible_chart_name(slice_id: Any) -> str | None:
     """Name of a saved chart the current user may see, else None.
 
@@ -284,6 +287,16 @@ class QueryContextProcessor:
                 csv_kwargs["index"] = False
                 result = csv.df_to_escaped_csv(df, **csv_kwargs)
             elif self._query_context.result_format == ChartDataResultFormat.XLSX:
+                # An Excel sheet holds 1,048,576 rows, minus the report header rows
+                if len(df) > EXCEL_MAX_DATA_ROWS:
+                    raise QueryObjectValidationError(
+                        _(
+                            "Too many rows for Excel (%(rows)s, the limit is "
+                            "%(limit)s). Please export to CSV instead.",
+                            rows=f"{len(df):,}",
+                            limit=f"{EXCEL_MAX_DATA_ROWS:,}",
+                        )
+                    )
                 excel.apply_column_types(df, coltypes)
                 result = excel.df_to_excel(
                     df,

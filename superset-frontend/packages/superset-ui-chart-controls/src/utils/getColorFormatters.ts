@@ -82,22 +82,44 @@ const SOLID_COLOR_COMPARATORS = [
 const isRankComparator = (operator?: Comparator) =>
   operator === Comparator.TopN || operator === Comparator.BottomN;
 
+// Rank rules also accept numbers stored as text, e.g. "10,000" or "1 234.5".
+const parseRankNumber = (value: unknown): number | undefined => {
+  if (typeof value === 'number')
+    return Number.isFinite(value) ? value : undefined;
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.replace(/[,\s]/g, '');
+  return /^[-+]?(\d+\.?\d*|\.\d+)$/.test(cleaned) ? Number(cleaned) : undefined;
+};
+
 /** Colors values among the N highest (TopN) or lowest (BottomN) distinct values. */
 const rankComparator =
   (top: boolean, targetValue: unknown) =>
-  (value: number, allValues: number[]) => {
-    const numbers = allValues.filter(v => typeof v === 'number');
+  (value: number | string, allValues: (number | string)[]) => {
+    const current = parseRankNumber(value);
+    if (current === undefined) return false;
+    const numbers = allValues
+      .map(parseRankNumber)
+      .filter((v): v is number => v !== undefined);
     const sortedUnique = Array.from(new Set(numbers)).sort((a, b) =>
       top ? b - a : a - b,
     );
     if (sortedUnique.length === 0) return false;
     const n = Math.max(1, Math.floor(Number(targetValue)) || 1);
     const threshold = sortedUnique[Math.min(n - 1, sortedUnique.length - 1)];
-    const matched = top ? value >= threshold : value <= threshold;
+    const matched = top ? current >= threshold : current <= threshold;
     return matched
       ? { cutoffValue: threshold, extremeValue: sortedUnique[0] }
       : false;
   };
+
+// Operators that compare numerically; text such as "10,000" is parsed first.
+const NUMERIC_COMPARATORS = [
+  Comparator.GreaterThan,
+  Comparator.LessThan,
+  Comparator.GreaterOrEqual,
+  Comparator.LessOrEqual,
+  ...MultipleValueComparators,
+];
 
 export const getColorFunction = (
   {
@@ -297,11 +319,23 @@ export const getColorFunction = (
       break;
   }
 
-  return (value: number | string | boolean | null) => {
-    if (isBlank(value) && operator !== Comparator.IsNull) {
+  const parseNumeric = NUMERIC_COMPARATORS.includes(operator);
+  const comparedValues = parseNumeric
+    ? (columnValues as (number | string)[]).map(v => parseRankNumber(v) ?? v)
+    : columnValues;
+
+  return (rawValue: number | string | boolean | null) => {
+    if (isBlank(rawValue) && operator !== Comparator.IsNull) {
       return undefined;
     }
-    const compareResult = comparatorFunction(value, columnValues);
+    let value = rawValue;
+    if (parseNumeric) {
+      value = parseRankNumber(rawValue) ?? rawValue;
+    }
+    const compareResult = comparatorFunction(
+      value,
+      comparedValues as typeof columnValues,
+    );
     if (compareResult === false) return undefined;
     const { cutoffValue, extremeValue } = compareResult;
 

@@ -38,10 +38,21 @@ export const operatorOptions = [
 export const stringOperatorOptions = [
   { value: Comparator.None, label: t('None') },
   { value: Comparator.Equal, label: '=' },
+  // Numbers stored as text (e.g. "10,000") are parsed for these operators
+  { value: Comparator.GreaterThan, label: '>' },
+  { value: Comparator.LessThan, label: '<' },
+  { value: Comparator.GreaterOrEqual, label: '≥' },
+  { value: Comparator.LessOrEqual, label: '≤' },
+  { value: Comparator.Between, label: '< x <' },
+  { value: Comparator.BetweenOrEqual, label: '≤ x ≤' },
+  { value: Comparator.BetweenOrLeftEqual, label: '≤ x <' },
+  { value: Comparator.BetweenOrRightEqual, label: '< x ≤' },
   { value: Comparator.BeginsWith, label: t('begins with') },
   { value: Comparator.EndsWith, label: t('ends with') },
   { value: Comparator.Containing, label: t('containing') },
   { value: Comparator.NotContaining, label: t('not containing') },
+  { value: Comparator.TopN, label: t('Top N') },
+  { value: Comparator.BottomN, label: t('Bottom N') },
 ];
 
 export const booleanOperatorOptions = [

@@ -122,6 +122,12 @@ const shouldFormItemUpdate = (
   isOperatorMultiValue(prevValues.operator) !==
     isOperatorMultiValue(currentValues.operator);
 
+const isOperatorNumeric = (operator?: Comparator) =>
+  operator === Comparator.GreaterThan ||
+  operator === Comparator.LessThan ||
+  operator === Comparator.GreaterOrEqual ||
+  operator === Comparator.LessOrEqual;
+
 const isOperatorRank = (operator?: Comparator) =>
   operator === Comparator.TopN || operator === Comparator.BottomN;
 
@@ -242,7 +248,12 @@ const renderOperatorFields = (
             label={t('Target value')}
             rules={rulesRequired}
           >
-            {columnTypeString ? <FullWidthInput /> : <FullWidthInputNumber />}
+            {columnTypeString &&
+            !isOperatorNumeric(getFieldValue('operator')) ? (
+              <FullWidthInput />
+            ) : (
+              <FullWidthInputNumber />
+            )}
           </FormItem>
         )}
       </Col>

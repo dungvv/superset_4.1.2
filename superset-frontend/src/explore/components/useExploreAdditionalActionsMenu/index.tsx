@@ -218,6 +218,9 @@ export const useExploreAdditionalActionsMenu = (
   const chart = useSelector<ExploreState, ChartState | undefined>(state =>
     state.explore ? state.charts?.[getChartKey(state.explore)] : undefined,
   );
+  const maxRows = useSelector<ExploreState, number>(
+    state => state.common?.conf?.SQL_MAX_ROW as number,
+  );
   const streamingThreshold = useSelector<ExploreState, number>(
     state =>
       state.common?.conf?.CSV_STREAMING_ROW_THRESHOLD ||
@@ -310,74 +313,91 @@ export const useExploreAdditionalActionsMenu = (
     }
   }, [addDangerToast, latestQueryFormData, permalinkChartState]);
 
-  const exportCSV = useCallback(() => {
-    if (!canDownloadCSV) return null;
+  const exportCSV = useCallback(
+    (full = false) => {
+      if (!canDownloadCSV) return null;
+      const exportFormData = (
+        full
+          ? { ...latestQueryFormData, row_limit: maxRows }
+          : latestQueryFormData
+      ) as QueryFormData;
 
-    // Determine row count for streaming threshold check
-    let actualRowCount;
-    const isTableViz = latestQueryFormData?.viz_type === 'table';
-    const queriesResponse = chart?.queriesResponse;
+      // Determine row count for streaming threshold check
+      let actualRowCount;
+      const isTableViz = latestQueryFormData?.viz_type === 'table';
+      const queriesResponse = chart?.queriesResponse;
 
-    if (
-      isTableViz &&
-      queriesResponse &&
-      queriesResponse.length > 1 &&
-      queriesResponse[1]?.data?.[0]?.rowcount
-    ) {
-      actualRowCount = queriesResponse[1].data[0].rowcount;
-    } else if (queriesResponse && queriesResponse[0]?.sql_rowcount != null) {
-      actualRowCount = queriesResponse[0].sql_rowcount;
-    } else if (queriesResponse && queriesResponse[0]?.rowcount != null) {
-      actualRowCount = queriesResponse[0].rowcount;
-    } else {
-      actualRowCount = latestQueryFormData?.row_limit;
-    }
+      if (
+        isTableViz &&
+        queriesResponse &&
+        queriesResponse.length > 1 &&
+        queriesResponse[1]?.data?.[0]?.rowcount
+      ) {
+        actualRowCount = queriesResponse[1].data[0].rowcount;
+      } else if (queriesResponse && queriesResponse[0]?.sql_rowcount != null) {
+        actualRowCount = queriesResponse[0].sql_rowcount;
+      } else if (queriesResponse && queriesResponse[0]?.rowcount != null) {
+        actualRowCount = queriesResponse[0].rowcount;
+      } else {
+        actualRowCount = exportFormData?.row_limit;
+      }
 
-    // Check if streaming should be used
-    const shouldUseStreaming =
-      actualRowCount && actualRowCount >= streamingThreshold;
+      // Check if streaming should be used
+      const shouldUseStreaming =
+        actualRowCount && actualRowCount >= streamingThreshold;
 
-    let filename: string | undefined;
-    if (shouldUseStreaming) {
-      const now = new Date();
-      const date = now.toISOString().slice(0, 10);
-      const time = now.toISOString().slice(11, 19).replace(/:/g, '');
-      const timestamp = `_${date}_${time}`;
-      const chartName =
-        slice?.slice_name || latestQueryFormData.viz_type || 'chart';
-      const safeChartName = chartName.replace(/[^a-zA-Z0-9_-]/g, '_');
-      filename = `${safeChartName}${timestamp}.csv`;
-    }
+      // filename is left to the server so it matches non-streaming downloads
+      const filename: string | undefined = undefined;
 
-    return exportChart({
-      formData: latestQueryFormData as QueryFormData,
-      ownState,
-      resultType: 'full',
-      resultFormat: 'csv',
-      onStartStreamingExport: shouldUseStreaming
-        ? exportParams => {
-            if (exportParams.url) {
-              setIsStreamingModalVisible(true);
-              startExport({
-                ...exportParams,
-                url: exportParams.url,
-                filename,
-                expectedRows: actualRowCount,
-                exportType: exportParams.exportType as 'csv' | 'xlsx',
-              });
+      return exportChart({
+        formData: exportFormData,
+        ownState,
+        resultType: 'full',
+        resultFormat: 'csv',
+        onStartStreamingExport: shouldUseStreaming
+          ? exportParams => {
+              if (exportParams.url) {
+                setIsStreamingModalVisible(true);
+                startExport({
+                  ...exportParams,
+                  url: exportParams.url,
+                  filename,
+                  expectedRows: actualRowCount,
+                  exportType: exportParams.exportType as 'csv' | 'xlsx',
+                });
+              }
             }
-          }
+          : null,
+      });
+    },
+    [
+      canDownloadCSV,
+      latestQueryFormData,
+      ownState,
+      chart,
+      streamingThreshold,
+      maxRows,
+      slice,
+      startExport,
+    ],
+  );
+
+  const exportFullExcel = useCallback(
+    () =>
+      canDownloadCSV
+        ? exportChart({
+            formData: {
+              ...latestQueryFormData,
+              row_limit: maxRows,
+            } as QueryFormData,
+            ownState,
+            resultType: 'full',
+            resultFormat: 'xlsx',
+            force: true,
+          })
         : null,
-    });
-  }, [
-    canDownloadCSV,
-    latestQueryFormData,
-    ownState,
-    chart,
-    streamingThreshold,
-    slice,
-    startExport,
-  ]);
+    [canDownloadCSV, latestQueryFormData, maxRows, ownState],
+  );
 
   const exportCSVPivoted = useCallback(
     () =>
@@ -714,6 +734,46 @@ export const useExploreAdditionalActionsMenu = (
       });
     }
 
+    if (
+      isFeatureEnabled(FeatureFlag.AllowFullCsvExport) &&
+      latestQueryFormData.viz_type === 'table'
+    ) {
+      allDataChildren.push(
+        {
+          key: 'export_full_csv',
+          label: t('Export to full .CSV'),
+          icon: <Icons.FileOutlined />,
+          disabled: !canDownloadCSV,
+          onClick: () => {
+            exportCSV(true);
+            setIsDropdownVisible(false);
+            dispatch(
+              logEvent(LOG_ACTIONS_CHART_DOWNLOAD_AS_CSV, {
+                chartId: slice?.slice_id,
+                chartName: slice?.slice_name,
+              }),
+            );
+          },
+        },
+        {
+          key: 'export_full_xlsx',
+          label: t('Export to full Excel'),
+          icon: <Icons.FileOutlined />,
+          disabled: !canDownloadCSV,
+          onClick: () => {
+            exportFullExcel();
+            setIsDropdownVisible(false);
+            dispatch(
+              logEvent(LOG_ACTIONS_CHART_DOWNLOAD_AS_XLS, {
+                chartId: slice?.slice_id,
+                chartName: slice?.slice_name,
+              }),
+            );
+          },
+        },
+      );
+    }
+
     allDataChildren.push(
       {
         key: MENU_KEYS.EXPORT_TO_JSON,
@@ -1026,6 +1086,7 @@ export const useExploreAdditionalActionsMenu = (
     exportCSV,
     exportCSVPivoted,
     exportExcel,
+    exportFullExcel,
     exportJson,
     latestQueryFormData,
     onOpenInEditor,

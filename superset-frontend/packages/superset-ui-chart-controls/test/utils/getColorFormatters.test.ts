@@ -992,3 +992,67 @@ test('getColorFormatters puts TopN / BottomN rules last', () => {
   );
   expect(formatters.map(f => f.column)).toEqual(['sum', 'count']);
 });
+
+test('Top N / Bottom N rank numbers stored as text with separators', () => {
+  const data = ['10,000', '9,000', '25,000', '1,500', null].map(v => ({
+    amount: v,
+  }));
+  const colors = (operator: Comparator) => {
+    const [fmt] = getColorFormatters(
+      [
+        {
+          column: 'amount',
+          operator,
+          targetValue: 1,
+          colorScheme: '#00FF00',
+        },
+      ] as any,
+      data as any,
+    );
+    return data.map(r => fmt.getColorFromValue(r.amount as any));
+  };
+  expect(colors(Comparator.TopN).map(Boolean)).toEqual([
+    false,
+    false,
+    true,
+    false,
+    false,
+  ]);
+  expect(colors(Comparator.BottomN).map(Boolean)).toEqual([
+    false,
+    false,
+    false,
+    true,
+    false,
+  ]);
+});
+
+test('> < and between compare numbers stored as text with separators', () => {
+  const data = ['10,000', '9,000', '25,000', 'n/a'].map(v => ({ amount: v }));
+  const run = (config: Record<string, unknown>) => {
+    const [fmt] = getColorFormatters(
+      [{ column: 'amount', colorScheme: '#00FF00', ...config }] as any,
+      data as any,
+    );
+    return data.map(r => Boolean(fmt.getColorFromValue(r.amount as any)));
+  };
+  expect(run({ operator: Comparator.GreaterThan, targetValue: 9500 })).toEqual([
+    true,
+    false,
+    true,
+    false,
+  ]);
+  expect(run({ operator: Comparator.LessThan, targetValue: 9500 })).toEqual([
+    false,
+    true,
+    false,
+    false,
+  ]);
+  expect(
+    run({
+      operator: Comparator.Between,
+      targetValueLeft: 9500,
+      targetValueRight: 30000,
+    }),
+  ).toEqual([true, false, true, false]);
+});

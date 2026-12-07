@@ -227,9 +227,19 @@ export const useStreamingExport = (options: UseStreamingExportOptions = {}) => {
         let serverFilename = defaultFilename;
 
         if (contentDisposition) {
-          const filenameMatch =
-            contentDisposition.match(/filename="?([^"]+)"?/);
-          if (filenameMatch && filenameMatch[1]) {
+          const utf8Match = contentDisposition.match(
+            /filename\*=UTF-8''([^;]+)/i,
+          );
+          const filenameMatch = contentDisposition.match(
+            /filename="?([^";]+)"?/,
+          );
+          if (utf8Match && utf8Match[1]) {
+            try {
+              serverFilename = decodeURIComponent(utf8Match[1]);
+            } catch {
+              serverFilename = utf8Match[1];
+            }
+          } else if (filenameMatch && filenameMatch[1]) {
             serverFilename = filenameMatch[1];
           }
         }

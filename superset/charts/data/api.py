@@ -633,18 +633,11 @@ class ChartDataRestApi(ChartRestApi):
         """Create a streaming CSV response for large datasets."""
         query_context = result["query_context"]
 
-        # Use filename from frontend if provided, otherwise generate one
-        if not filename:
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            chart_name = "export"
-
-            if form_data and form_data.get("slice_name"):
-                chart_name = form_data["slice_name"]
-            elif form_data and form_data.get("viz_type"):
-                chart_name = form_data["viz_type"]
-
-            # Sanitize chart name for filename
-            filename = secure_filename(f"superset_{chart_name}_{timestamp}.csv")
+        # Same naming as non-streaming downloads: "<chart name>-<YYYYmmdd_HHMMSS>"
+        chart_name = (
+            filename[:-4] if filename and filename.endswith(".csv") else filename
+        ) or self._chart_download_name(form_data)
+        filename = f"{chart_name}.csv"
 
         logger.info("Creating streaming CSV response: %s", filename)
         if expected_rows:
@@ -667,7 +660,7 @@ class ChartDataRestApi(ChartRestApi):
             csv_generator_callable(),  # Call the callable to get generator
             mimetype=f"text/csv; charset={encoding}",
             headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
+                **generate_download_headers("csv", chart_name),
                 "Cache-Control": "no-cache",
                 "X-Accel-Buffering": "no",  # Disable nginx buffering
             },
