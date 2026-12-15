@@ -590,3 +590,42 @@ def test_unparseable_oracle_orderby_runs_as_written() -> None:
     assert table._process_orderby_expression(expr, 1, "oracle", "", None) == (
         f"({expr})"
     )
+
+
+def test_fit_grid_width_resizes_viewport(mocker) -> None:
+    from superset.dashboards import report_screenshot
+
+    wait = mocker.patch.object(report_screenshot, "_wait_for_charts")
+    page = mocker.MagicMock()
+    page.viewport_size = {"width": 1600, "height": 4000}
+    page.evaluate.return_value = 1568  # row width at 1600 px
+    report_screenshot._fit_grid_width(page, 1448)
+    page.set_viewport_size.assert_called_once_with({"width": 1480, "height": 4000})
+    wait.assert_called_once()
+
+    page.reset_mock()
+    report_screenshot._fit_grid_width(page, None)
+    page.set_viewport_size.assert_not_called()
+
+
+def test_chart_frame_is_stripped_before_the_shot(mocker) -> None:
+    from superset.dashboards import report_screenshot
+
+    calls: list[str] = []
+    holder = mocker.MagicMock()
+    holder.count.return_value = 1
+    holder.is_visible.return_value = True
+    holder.evaluate.side_effect = lambda js: calls.append("strip")
+    holder.screenshot.side_effect = lambda **_: calls.append("shot") or b"png"
+    holder.bounding_box.return_value = {"width": 716, "height": 552}
+    element = mocker.MagicMock()
+    element.get_attribute.return_value = "Chart"
+    element.locator.return_value = holder
+    page = mocker.MagicMock()
+    page.locator.return_value.all.return_value = [element]
+
+    charts: dict = {}
+    report_screenshot._capture_visible_charts(page, charts)
+    assert calls == ["strip", "shot"]
+    holder.evaluate.assert_called_once_with(report_screenshot.STRIP_CHART_CHROME)
+    assert charts["Chart"]["width"] == 716

@@ -301,6 +301,10 @@ WORD_EXPORT_TEMPLATE_BY_TIME_GRAIN: dict[str, str] = {
 WORD_EXPORT_SOFFICE_BINARY = "soffice"
 WORD_EXPORT_PDF_TIMEOUT = 180
 WORD_EXPORT_CACHE_TIMEOUT = 3600
+# Chart images like the 4.1.2 browser export: rows 1448 px wide (716 px
+# half-width charts), 1 image px per CSS px. Use 2 for sharper (bigger) images.
+WORD_EXPORT_GRID_WIDTH = 1448
+WORD_EXPORT_PIXEL_DENSITY = 1
 
 CSV_EXPORT = {"encoding": "utf-8-sig"}
 VIDEO_WALL_CONFIG_PATH = os.environ.get(

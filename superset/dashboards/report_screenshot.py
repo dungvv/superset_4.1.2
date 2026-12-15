@@ -42,6 +42,28 @@ CHART_HOLDER_ANCESTOR = (
 )
 KPI_CHART_SELECTOR = '[data-kpi-line-chart="true"]'
 TAB_BUTTON_SELECTOR = ".dashboard-component-tabs .ant-tabs-tab-btn"
+# Like the browser export (reportExport.ts / 4.1.2 DownloadWord.tsx): the
+# chart frame's border, rounded corners, shadow and padding are removed
+# before the shot, its box keeping the size it had, so the chart sits at the
+# top-left of an unframed image of the same size.
+STRIP_CHART_CHROME = """node => {
+    const strip = el => {
+        for (const [prop, value] of [
+            ['border', '0'], ['border-radius', '0'], ['box-shadow', 'none'],
+            ['-webkit-box-shadow', 'none'], ['outline', '0'], ['padding', '0'],
+        ]) el.style.setProperty(prop, value, 'important');
+    };
+    const rect = node.getBoundingClientRect();
+    strip(node);
+    node.style.setProperty('transform', 'none', 'important');
+    node.style.setProperty('box-sizing', 'border-box', 'important');
+    node.style.setProperty('width', `${rect.width}px`, 'important');
+    node.style.setProperty('height', `${rect.height}px`, 'important');
+    node.querySelectorAll(
+        '.dashboard-component-chart-holder, .dashboard-component-chart, '
+        + '[data-test="chart-grid-component"], .chart-slice'
+    ).forEach(strip);
+}"""
 # KPI charts restyle themselves while this class is on <body> (KpiLineChart.tsx)
 CAPTURE_CLASS = "superset-word-export-capturing"
 MAX_TAB_STEPS = 100
@@ -69,6 +91,29 @@ def _wait_for_charts(page: Any) -> None:
     )
 
 
+def _fit_grid_width(page: Any, grid_width: int | None) -> None:
+    """Resize the viewport so dashboard rows are `grid_width` CSS px wide.
+
+    Chart sizes follow the grid: a half-width chart is grid_width / 2 - 8 px.
+    1448 gives the 716 px wide charts of the 4.1.2 browser export, so the Word
+    images keep the same aspect ratio (and size in the template cells).
+    """
+    if not grid_width:
+        return
+    measured = page.evaluate(
+        "() => document.querySelector('.grid-row')?.getBoundingClientRect().width"
+    )
+    if not measured:
+        logger.warning("No dashboard row found, keeping the viewport width")
+        return
+    viewport = page.viewport_size
+    width = round(viewport["width"] + grid_width - measured)
+    if width != viewport["width"]:
+        page.set_viewport_size({"width": width, "height": viewport["height"]})
+        page.evaluate("() => window.dispatchEvent(new Event('resize'))")
+        _wait_for_charts(page)
+
+
 def _capture_visible_charts(page: Any, charts: dict[str, dict[str, Any]]) -> None:
     for index, element in enumerate(page.locator(CHART_NAME_SELECTOR).all()):
         name = element.get_attribute("data-test-chart-name")
@@ -84,6 +129,7 @@ def _capture_visible_charts(page: Any, charts: dict[str, dict[str, Any]]) -> Non
         try:
             if not target.is_visible():
                 continue
+            target.evaluate(STRIP_CHART_CHROME)
             image = target.screenshot(type="png")
         except Exception:  # pylint: disable=broad-except
             logger.exception("Failed capturing chart %s", name)
@@ -197,6 +243,7 @@ def capture_dashboard_charts(
                 CAPTURE_CLASS,
             )
             _wait_for_charts(page)
+            _fit_grid_width(page, current_app.config.get("WORD_EXPORT_GRID_WIDTH"))
             _capture_visible_charts(page, charts)
             _collect_kpi_statuses(page, kpi_statuses)
 

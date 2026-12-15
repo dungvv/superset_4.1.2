@@ -1998,6 +1998,11 @@ WORD_EXPORT_PDF_TIMEOUT = 180  # seconds, per soffice run
 WORD_EXPORT_CACHE_TIMEOUT = 3600
 # Chart screenshot scale; 2 keeps chart text sharp in print
 WORD_EXPORT_PIXEL_DENSITY = 2
+# Server-side capture: width in CSS px of a dashboard row. Charts are laid out
+# on it (a half-width chart is WORD_EXPORT_GRID_WIDTH / 2 - 8), which sets the
+# shape of the chart images. 1448 = the 716 px charts of the 4.1.2 browser
+# export. None keeps WEBDRIVER_WINDOW["dashboard"].
+WORD_EXPORT_GRID_WIDTH: int | None = 1448
 
 # Dashboards e-mailed as a PDF on a schedule (Word template -> PDF), task
 # "send_dashboard_report". Each entry:
