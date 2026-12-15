@@ -66,6 +66,18 @@ STRIP_CHART_CHROME = """node => {
 }"""
 # KPI charts restyle themselves while this class is on <body> (KpiLineChart.tsx)
 CAPTURE_CLASS = "superset-word-export-capturing"
+# Chart markup can opt into export-only tweaks, the dashboard itself is
+# unchanged: `word-export-hide` elements are hidden in the image, and the
+# image is cut just below the first `word-export-crop` element.
+EXPORT_ONLY_CSS = (
+    f"body.{CAPTURE_CLASS} .word-export-hide {{ display: none !important; }}"
+)
+CROP_MARGIN = 8  # CSS px kept below the word-export-crop element
+CROP_BOTTOM = """node => {
+    const crop = node.querySelector('.word-export-crop');
+    if (!crop) return null;
+    return crop.getBoundingClientRect().bottom - node.getBoundingClientRect().top;
+}"""
 MAX_TAB_STEPS = 100
 
 
@@ -114,7 +126,37 @@ def _fit_grid_width(page: Any, grid_width: int | None) -> None:
         _wait_for_charts(page)
 
 
+def _screenshot(page: Any, target: Any) -> tuple[bytes, dict[str, float]]:
+    """PNG of the chart holder, cut below its `word-export-crop` element."""
+    bottom = target.evaluate(CROP_BOTTOM)
+    if not bottom:
+        return target.screenshot(type="png"), target.bounding_box() or {}
+    target.scroll_into_view_if_needed()
+    box = dict(target.bounding_box())
+    box["height"] = min(box["height"], bottom + CROP_MARGIN)
+    return page.screenshot(type="png", clip=box), box
+
+
+# The dashboard app rewrites <body>'s class and drops added <style> tags
+# after loading, so the capture class and CSS are (re)applied right before
+# every capture round.
+MARK_CAPTURE = """([cls, css]) => {
+    document.body.classList.add(cls);
+    if (!document.getElementById('word-export-css')) {
+        const style = document.createElement('style');
+        style.id = 'word-export-css';
+        style.textContent = css;
+        document.head.appendChild(style);
+    }
+}"""
+
+
+def _mark_capture(page: Any) -> None:
+    page.evaluate(MARK_CAPTURE, [CAPTURE_CLASS, EXPORT_ONLY_CSS])
+
+
 def _capture_visible_charts(page: Any, charts: dict[str, dict[str, Any]]) -> None:
+    _mark_capture(page)
     for index, element in enumerate(page.locator(CHART_NAME_SELECTOR).all()):
         name = element.get_attribute("data-test-chart-name")
         if not name or name in charts:
@@ -130,12 +172,11 @@ def _capture_visible_charts(page: Any, charts: dict[str, dict[str, Any]]) -> Non
             if not target.is_visible():
                 continue
             target.evaluate(STRIP_CHART_CHROME)
-            image = target.screenshot(type="png")
+            image, box = _screenshot(page, target)
         except Exception:  # pylint: disable=broad-except
             logger.exception("Failed capturing chart %s", name)
             continue
 
-        box = target.bounding_box() or {}
         charts[name] = {
             "image": f"data:image/png;base64,{base64.b64encode(image).decode()}",
             "name": name,
@@ -238,10 +279,7 @@ def capture_dashboard_charts(
                 url,
                 wait_until=current_app.config["SCREENSHOT_PLAYWRIGHT_WAIT_EVENT"],
             )
-            page.evaluate(
-                "cls => document.body.classList.add(cls)",
-                CAPTURE_CLASS,
-            )
+            _mark_capture(page)
             _wait_for_charts(page)
             _fit_grid_width(page, current_app.config.get("WORD_EXPORT_GRID_WIDTH"))
             _capture_visible_charts(page, charts)

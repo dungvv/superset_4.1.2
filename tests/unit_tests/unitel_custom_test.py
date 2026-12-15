@@ -608,24 +608,59 @@ def test_fit_grid_width_resizes_viewport(mocker) -> None:
     page.set_viewport_size.assert_not_called()
 
 
-def test_chart_frame_is_stripped_before_the_shot(mocker) -> None:
-    from superset.dashboards import report_screenshot
-
+def _fake_holder(mocker, crop_bottom):
     calls: list[str] = []
     holder = mocker.MagicMock()
     holder.count.return_value = 1
     holder.is_visible.return_value = True
-    holder.evaluate.side_effect = lambda js: calls.append("strip")
+
+    def evaluate(js):
+        from superset.dashboards import report_screenshot
+
+        calls.append("strip" if js == report_screenshot.STRIP_CHART_CHROME else "crop?")
+        return crop_bottom if js == report_screenshot.CROP_BOTTOM else None
+
+    holder.evaluate.side_effect = evaluate
     holder.screenshot.side_effect = lambda **_: calls.append("shot") or b"png"
-    holder.bounding_box.return_value = {"width": 716, "height": 552}
+    holder.bounding_box.return_value = {"x": 10, "y": 20, "width": 960, "height": 360}
     element = mocker.MagicMock()
     element.get_attribute.return_value = "Chart"
     element.locator.return_value = holder
     page = mocker.MagicMock()
     page.locator.return_value.all.return_value = [element]
+    page.screenshot.side_effect = lambda **_: calls.append("page-shot") or b"png"
+    return page, holder, calls
 
+
+def test_chart_frame_is_stripped_before_the_shot(mocker) -> None:
+    from superset.dashboards import report_screenshot
+
+    page, holder, calls = _fake_holder(mocker, None)
     charts: dict = {}
     report_screenshot._capture_visible_charts(page, charts)
-    assert calls == ["strip", "shot"]
-    holder.evaluate.assert_called_once_with(report_screenshot.STRIP_CHART_CHROME)
-    assert charts["Chart"]["width"] == 716
+    assert calls == ["strip", "crop?", "shot"]
+    assert charts["Chart"]["height"] == 360
+
+
+def test_chart_image_is_cut_below_word_export_crop(mocker) -> None:
+    from superset.dashboards import report_screenshot
+
+    page, holder, calls = _fake_holder(mocker, 280.4)
+    charts: dict = {}
+    report_screenshot._capture_visible_charts(page, charts)
+    assert calls == ["strip", "crop?", "page-shot"]
+    clip = page.screenshot.call_args.kwargs["clip"]
+    assert clip == {"x": 10, "y": 20, "width": 960, "height": 288.4}
+    assert charts["Chart"]["height"] == 288
+    assert ".word-export-hide" in report_screenshot.EXPORT_ONLY_CSS
+
+
+def test_capture_class_and_css_reapplied_each_round(mocker) -> None:
+    from superset.dashboards import report_screenshot
+
+    page, holder, calls = _fake_holder(mocker, None)
+    report_screenshot._capture_visible_charts(page, {})
+    page.evaluate.assert_called_with(
+        report_screenshot.MARK_CAPTURE,
+        [report_screenshot.CAPTURE_CLASS, report_screenshot.EXPORT_ONLY_CSS],
+    )
