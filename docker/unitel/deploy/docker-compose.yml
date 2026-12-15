@@ -18,8 +18,10 @@ x-superset: &superset
     - ./assets/video_wall_config.json:/app/video_wall_config.json:ro
     - superset_home:/app/superset_home
     # Report templates and superset_custom_auth.py are baked into the image.
-    # To change a template without rebuilding, mount it over the image copy:
+    # To change a template without rebuilding, mount it over the image copy
+    # (copy docker/unitel/templates/<file> to the server's assets/):
     # - ./assets/TMPL_RP_DAY.docx:/app/templates/TMPL_RP_DAY.docx:ro
+    - ./assets/TMPL_RP_WEEK.docx:/app/templates/TMPL_RP_WEEK.docx:ro
   networks: [superset6-net]
   restart: unless-stopped
   # Every Superset process waits for superset-init: on startup FAB creates its
