@@ -69,8 +69,12 @@ CAPTURE_CLASS = "superset-word-export-capturing"
 # Chart markup can opt into export-only tweaks, the dashboard itself is
 # unchanged: `word-export-hide` elements are hidden in the image, and the
 # image is cut just below the first `word-export-crop` element.
+# The chart header's controls (the "⋮" menu, filter/warning badges) are kept
+# in place but not drawn, so titles keep their layout.
 EXPORT_ONLY_CSS = (
     f"body.{CAPTURE_CLASS} .word-export-hide {{ display: none !important; }}"
+    f" body.{CAPTURE_CLASS} .dashboard-component-chart-holder .header-controls"
+    " { visibility: hidden !important; }"
 )
 CROP_MARGIN = 8  # CSS px kept below the word-export-crop element
 CROP_BOTTOM = """node => {

@@ -664,3 +664,37 @@ def test_capture_class_and_css_reapplied_each_round(mocker) -> None:
         report_screenshot.MARK_CAPTURE,
         [report_screenshot.CAPTURE_CLASS, report_screenshot.EXPORT_ONLY_CSS],
     )
+
+
+def test_chart_pictures_fit_inside_template_cells() -> None:
+    """Chart images fit the cell content box (cell minus its margins) and
+    carry zero wrap distances, so LibreOffice keeps them inside the cell."""
+    import base64
+    import io
+    import re
+    import zipfile
+
+    from PIL import Image
+
+    from superset.dashboards.report_context import build_template_context
+    from superset.dashboards.word_export import build_template_word_document
+
+    buf = io.BytesIO()
+    Image.new("RGB", (716, 552), (200, 30, 30)).save(buf, "PNG")
+    image = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    name = "1. Tỷ lệ giao dịch thành công Umoney"
+    out = build_template_word_document(
+        [{"name": name, "image": image, "width": 716, "height": 552}],
+        "docker/unitel/templates/TMPL_RP_DAY.docx",
+        build_template_context("day", "2026-12-01", "2026-12-21"),
+    )
+    xml = zipfile.ZipFile(io.BytesIO(out)).read("word/document.xml").decode()
+    cells = [
+        c for c in re.findall(r"<w:tc>.*?</w:tc>", xml, re.S) if 'name="Picture' in c
+    ]
+    assert cells
+    for cell in cells:
+        width = int(re.search(r'<w:tcW w:w="(\d+)"', cell).group(1))
+        extent = int(re.search(r'<wp:extent cx="(\d+)"', cell).group(1))
+        assert extent <= (width - 2 * 108) * 635
+        assert 'distL="0" distR="0"' in cell

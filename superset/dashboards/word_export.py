@@ -581,9 +581,40 @@ def get_cell_image_width(cell: Any | None) -> int | None:
     if not width:
         return None
 
-    # Leave a small buffer for Word cell padding/borders so the image does not
-    # force the column wider.
-    return max(width - Inches(0.12), Inches(0.5))
+    # The image must fit inside the cell's left/right margins, or LibreOffice
+    # (docx -> pdf) draws it over the cell border; a little more for borders.
+    return max(width - _cell_side_margins(cell) - Inches(0.02), Inches(0.5))
+
+
+TWIPS_TO_EMU = 635
+DEFAULT_CELL_MARGIN_TWIPS = 108  # Word's default left/right cell margin
+
+
+def _cell_side_margins(cell: Any) -> int:
+    """Left + right margin of a table cell in EMU: the cell's own <w:tcMar>,
+    else its table's <w:tblCellMar>, else Word's default."""
+    sources = [cell._tc.find(f"{qn('w:tcPr')}/{qn('w:tcMar')}")]
+    tbl = next((el for el in cell._tc.iterancestors() if el.tag == qn("w:tbl")), None)
+    if tbl is not None:
+        sources.append(tbl.find(f"{qn('w:tblPr')}/{qn('w:tblCellMar')}"))
+    total = 0
+    for sides in (("left", "start"), ("right", "end")):
+        twips = DEFAULT_CELL_MARGIN_TWIPS
+        for source in sources:
+            found = next(
+                (
+                    el
+                    for side in sides
+                    if source is not None
+                    and (el := source.find(qn(f"w:{side}"))) is not None
+                ),
+                None,
+            )
+            if found is not None:
+                twips = int(found.get(qn("w:w")) or 0)
+                break
+        total += twips * TWIPS_TO_EMU
+    return total
 
 
 def get_image_stream(chart: dict[str, Any]) -> io.BytesIO | None:
@@ -608,7 +639,11 @@ def add_chart_picture(
     else:
         image_width = min(image_width, WORD_EXPORT_MAX_IMAGE_WIDTH)
 
-    run.add_picture(image_stream, width=image_width)
+    shape = run.add_picture(image_stream, width=image_width)
+    # python-docx leaves out the wrap distances; LibreOffice (docx -> pdf)
+    # then pads inline pictures by 0.125" a side and they overflow the cell.
+    for side in ("distT", "distB", "distL", "distR"):
+        shape._inline.set(side, "0")
 
 
 def save_document(doc: DocxDocument) -> bytes:
