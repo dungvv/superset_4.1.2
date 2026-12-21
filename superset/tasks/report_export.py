@@ -177,13 +177,25 @@ def generate_dashboard_report(  # pylint: disable=too-many-arguments
 
 
 def report_period(time_grain: str, report_day: date) -> tuple[date, date]:
-    """(start, end) of the period a report covers, ending on report_day."""
+    """(start, end) of the period a report covers, ending on report_day.
+
+    Same bounds as the dashboard's time filter (plugin-chart-time-filter):
+    a day report is the month to date, a week the 7 days ending that day.
+    """
     grain = (time_grain or "day").strip().lower()
     if grain == "week":
         return report_day - timedelta(days=6), report_day
+    return report_day.replace(day=1), report_day
+
+
+def grain_value(time_grain: str, start: date, end: date) -> str:
+    """The time filter's own value for the selection (its `grain_value`)."""
+    grain = (time_grain or "day").strip().lower()
+    if grain == "week":
+        return start.isoformat()
     if grain == "month":
-        return report_day.replace(day=1), report_day
-    return report_day, report_day
+        return f"{start.year}-{start.month:02d}"
+    return end.isoformat()
 
 
 def find_report_schedule(name: str) -> dict[str, Any]:
@@ -233,6 +245,7 @@ def send_scheduled_dashboard_report(
     dashboard = Dashboard.get(str(schedule["dashboard_id"]))
     url_params = {
         "time_grain": time_grain,
+        "grain_value": grain_value(time_grain, start, end),
         "current_start_date": start.isoformat(),
         "current_end_date": end.isoformat(),
         **(schedule.get("url_params") or {}),
@@ -308,4 +321,3 @@ def send_scheduled_dashboard_report(
 @celery_app.task(name="send_dashboard_report", soft_time_limit=1800)
 def send_dashboard_report(name: str, to: Optional[str] = None) -> dict[str, Any]:
     return send_scheduled_dashboard_report(name, to=to)
-

@@ -421,12 +421,16 @@ def test_result_set_oracle_mixed_int_decimal_is_float() -> None:
 def test_dashboard_report_period_and_addresses() -> None:
     from datetime import date
 
-    from superset.tasks.report_export import _addresses, report_period
+    from superset.tasks.report_export import _addresses, grain_value, report_period
 
     day = date(2026, 11, 30)
-    assert report_period("day", day) == (day, day)
+    # a day report is the month to date, like the dashboard's time filter
+    assert report_period("day", day) == (date(2026, 11, 1), day)
     assert report_period("week", day) == (date(2026, 11, 24), day)
     assert report_period("month", day) == (date(2026, 11, 1), day)
+    assert grain_value("day", date(2026, 11, 1), day) == "2026-11-30"
+    assert grain_value("week", date(2026, 11, 24), day) == "2026-11-24"
+    assert grain_value("month", date(2026, 11, 1), day) == "2026-11"
     assert _addresses("a@x.vn; b@x.vn, ") == ["a@x.vn", "b@x.vn"]
     assert _addresses(["a@x.vn", ""]) == ["a@x.vn"]
     assert _addresses(None) == []
@@ -474,7 +478,8 @@ def test_send_scheduled_dashboard_report(mocker, app_context) -> None:
     assert kwargs["pdf"] == {"BC_CLSP_30112026.pdf": b"%PDF"}
     assert kwargs["cc"] is None
     url = render.call_args[0][1]
-    assert "current_start_date=2026-11-30" in url
+    assert "current_start_date=2026-11-01" in url
+    assert "grain_value=2026-11-30" in url
     assert "time_grain=day" in url
 
     # scheduled run with dry_run: built, not sent
