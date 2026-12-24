@@ -63,6 +63,27 @@ from superset.views.filters import BaseFilterRelatedUsers, FilterRelatedOwners
 logger = logging.getLogger(__name__)
 
 
+def _send_now_pending(report: ReportSchedule, window_seconds: int = 1800) -> bool:
+    """
+    True when a Send now was queued for ``report`` recently and has not run yet.
+
+    The worker drops ``extra.send_now`` when its run ends, so one that is still
+    there and recent is waiting in the queue; an old one is a leftover.
+    """
+    from datetime import datetime
+
+    extra = report.extra if isinstance(report.extra, dict) else {}
+    pending = extra.get("send_now") or {}
+    requested_at = pending.get("requested_at")
+    if not requested_at:
+        return False
+    try:
+        age = (datetime.utcnow() - datetime.fromisoformat(requested_at)).total_seconds()
+    except (TypeError, ValueError):
+        return False
+    return 0 <= age < window_seconds
+
+
 def _validate_filter_date_column(  # noqa: C901
     report: ReportSchedule, filter_date: Optional[str]
 ) -> Optional[str]:
@@ -726,6 +747,11 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
                 continue
             if report.last_state == ReportState.WORKING:
                 skipped.append({"id": report_id, "reason": "Already working"})
+                continue
+            # a Send now already queued but not started yet is not WORKING; a
+            # second one would run on top of it and patch the same charts
+            if _send_now_pending(report):
+                skipped.append({"id": report_id, "reason": "Send now already queued"})
                 continue
 
             if as_of_date:

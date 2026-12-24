@@ -69,6 +69,8 @@ interface ChartHolderProps {
   handleComponentDrop: (...args: unknown[]) => unknown;
   setFullSizeChartId: (chartId: number | null) => void;
   isInView: boolean;
+  // pixel size of the cell when rendered inside a free canvas
+  freeGrid?: { width: number; height: number };
 }
 
 const ChartHolder = ({
@@ -93,6 +95,7 @@ const ChartHolder = ({
   handleComponentDrop,
   setFullSizeChartId,
   isInView,
+  freeGrid,
 }: ChartHolderProps) => {
   const theme = useTheme();
   const fullSizeStyle = css`
@@ -193,6 +196,9 @@ const ChartHolder = ({
     if (isFullSize) {
       width = window.innerWidth - CHART_MARGIN;
       height = window.innerHeight - CHART_MARGIN;
+    } else if (freeGrid) {
+      width = Math.floor(freeGrid.width - CHART_MARGIN);
+      height = Math.floor(freeGrid.height - CHART_MARGIN);
     } else {
       width = Math.floor(
         widthMultiple * columnWidth +
@@ -208,7 +214,7 @@ const ChartHolder = ({
       chartWidth: width,
       chartHeight: height,
     };
-  }, [columnWidth, component, isFullSize, widthMultiple]);
+  }, [columnWidth, component, freeGrid, isFullSize, widthMultiple]);
 
   const handleDeleteComponent = useCallback(() => {
     deleteComponent(id, parentId);
@@ -244,8 +250,8 @@ const ChartHolder = ({
     ({ dragSourceRef }) => (
       <ResizableContainer
         id={component.id}
-        adjustableWidth={parentComponent.type === ROW_TYPE}
-        adjustableHeight
+        adjustableWidth={!freeGrid && parentComponent.type === ROW_TYPE}
+        adjustableHeight={!freeGrid}
         widthStep={columnWidth}
         widthMultiple={widthMultiple}
         heightStep={GRID_BASE_UNIT}
@@ -346,6 +352,7 @@ const ChartHolder = ({
       component.meta.sliceNameOverride,
       component.meta.sliceName,
       parentComponent.type,
+      freeGrid,
       columnWidth,
       widthMultiple,
       availableColumnCount,
@@ -381,6 +388,7 @@ const ChartHolder = ({
       depth={depth}
       onDrop={handleComponentDrop}
       disableDragDrop={false}
+      useEmptyDragPreview={!!freeGrid}
       editMode={editMode}
     >
       {renderChild}

@@ -49,6 +49,15 @@ export const updateRoleGroups = async (roleId: number, groupIds: number[]) =>
     jsonPayload: { group_ids: groupIds },
   });
 
+export const updateRoleDashboards = async (
+  roleId: number,
+  dashboardIds: number[],
+) =>
+  SupersetClient.put({
+    endpoint: `/api/v1/security/roles/${roleId}/dashboards`,
+    jsonPayload: { dashboard_ids: dashboardIds },
+  });
+
 export const updateRoleName = async (roleId: number, name: string) =>
   SupersetClient.put({
     endpoint: `/api/v1/security/roles/${roleId}`,
@@ -213,6 +222,32 @@ export const fetchGroupOptions = async (
     };
   } catch {
     addDangerToast(t('There was an error while fetching groups'));
+    return { data: [], totalCount: 0 };
+  }
+};
+
+export const fetchDashboardOptions = async (
+  filterValue: string,
+  page: number,
+  pageSize: number,
+  addDangerToast: (msg: string) => void,
+) => {
+  const query = rison.encode({
+    page,
+    page_size: pageSize,
+    ...(filterValue ? { filters: [{ col: 'name', opr: 'ct', value: filterValue }] } : {}),
+  });
+
+  try {
+    const response = await SupersetClient.get({
+      endpoint: `/api/v1/security/roles/dashboards/?q=${query}`,
+    });
+    return {
+      data: (response.json?.result || []) as SelectOption[],
+      totalCount: response.json?.count ?? 0,
+    };
+  } catch {
+    addDangerToast(t('There was an error while fetching dashboards'));
     return { data: [], totalCount: 0 };
   }
 };

@@ -24,6 +24,7 @@ import {
   ConnectDropTarget,
 } from 'react-dnd';
 import { LayoutItem, ComponentType } from 'src/dashboard/types';
+import { FREE_CANVAS_TYPE } from 'src/dashboard/util/componentTypes';
 import handleHover from './handleHover';
 import handleDrop from './handleDrop';
 
@@ -160,6 +161,9 @@ export const dropConfig: [
       monitor: DropTargetMonitor,
       component: DragDroppableComponent,
     ): void {
+      // the cells of a free grid take no drop of their own (the free grid
+      // does): measuring them and drawing their indicator is wasted work
+      if (props.parentComponent?.type === FREE_CANVAS_TYPE) return;
       if (component && component.mounted) {
         handleHover(props, monitor, component);
       }

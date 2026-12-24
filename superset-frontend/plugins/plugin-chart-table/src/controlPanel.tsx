@@ -219,7 +219,7 @@ Options for row limit control
 
 export const ROW_LIMIT_OPTIONS_TABLE = [
   10, 50, 100, 250, 500, 1000, 5000, 10000, 50000, 100000, 150000, 200000,
-  250000, 300000, 350000, 400000, 450000, 500000,
+  250000, 300000, 350000, 400000, 450000, 500000, 1000000, 1500000, 2000000,
 ];
 
 const config: ControlPanelConfig = {
@@ -443,7 +443,13 @@ const config: ControlPanelConfig = {
               // Re run the validations when this control value
               validationDependencies: ['server_pagination'],
               default: 10000,
-              choices: formatSelectOptions(ROW_LIMIT_OPTIONS_TABLE),
+              // shown with thousands separators (1,000,000), the value stays a number
+              choices: formatSelectOptions(
+                ROW_LIMIT_OPTIONS_TABLE.map((limit): [number, string] => [
+                  limit,
+                  limit.toLocaleString('en-US'),
+                ]),
+              ),
               description: t(
                 'Limits the number of the rows that are computed in the query that is the source of the data used for this chart.',
               ),

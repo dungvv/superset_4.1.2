@@ -217,6 +217,61 @@ class WebDriverPlaywright(WebDriverProxy):
         return error_messages
 
     @staticmethod
+    def _fit_viewport_to_content(page: Page, width: int) -> None:
+        """
+        Resize the viewport to the height of the dashboard: lift the height
+        limits (the page is locked to the window height otherwise), measure
+        the content, and size the window to it. Failing to do so only means the
+        configured window height is used.
+        """
+        try:
+            page.evaluate(
+                """() => {
+                    const selectors = [
+                        'html', 'body', '.standalone', '.dashboard',
+                        '.dashboard-content', '.grid-container',
+                        '.dashboard-grid', '.react-grid-layout',
+                    ];
+                    for (const sel of selectors) {
+                        const el = document.querySelector(sel);
+                        if (el) {
+                            el.style.setProperty('height', 'auto', 'important');
+                            el.style.setProperty('min-height', '0', 'important');
+                            el.style.setProperty('max-height', 'none', 'important');
+                            el.style.setProperty('overflow', 'visible', 'important');
+                        }
+                    }
+                }"""
+            )
+            # let the browser reflow after the CSS changes
+            page.wait_for_timeout(1000)
+            content_height = page.evaluate(
+                """() => {
+                    const grid = document.querySelector('.react-grid-layout');
+                    if (grid) return grid.scrollHeight;
+                    const standalone = document.querySelector('.standalone');
+                    if (standalone) return standalone.scrollHeight;
+                    return document.body.scrollHeight;
+                }"""
+            )
+            if not content_height or content_height <= 0:
+                return
+            padding = app.config.get("SCREENSHOT_DYNAMIC_HEIGHT_PADDING", 100)
+            max_height = app.config.get("SCREENSHOT_DYNAMIC_HEIGHT_MAX", 8000)
+            target_height = min(int(content_height) + padding, max_height)
+            logger.debug(
+                "Dynamic height: content=%s, target=%s", content_height, target_height
+            )
+            page.set_viewport_size({"width": width, "height": target_height})
+            # brief wait for the reflow after the resize
+            page.wait_for_timeout(500)
+        except PlaywrightError:
+            logger.warning(
+                "Failed to detect the dashboard height, using the window height",
+                exc_info=True,
+            )
+
+    @staticmethod
     def _get_screenshot(page: Page, element: Locator, element_name: str) -> bytes:
         if element_name == "standalone":
             return page.screenshot(full_page=True)
@@ -315,6 +370,10 @@ class WebDriverPlaywright(WebDriverProxy):
                     "Wait %i seconds for chart animation", selenium_animation_wait
                 )
                 page.wait_for_timeout(selenium_animation_wait * 1000)
+                if element_name == "standalone" and app.config.get(
+                    "SCREENSHOT_DYNAMIC_HEIGHT", True
+                ):
+                    WebDriverPlaywright._fit_viewport_to_content(page, viewport_width)
                 logger.debug(
                     "Taking a PNG screenshot of url %s as user %s",
                     url,

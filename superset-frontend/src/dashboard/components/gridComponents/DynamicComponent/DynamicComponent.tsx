@@ -55,6 +55,7 @@ type DynamicComponentProps = {
   updateComponents: (updates: Record<string, JsonObject>) => void;
   parentId: string;
   id: string;
+  freeGrid?: { width: number; height: number };
 };
 
 const DynamicComponent: FC<DynamicComponentProps> = ({
@@ -73,6 +74,7 @@ const DynamicComponent: FC<DynamicComponentProps> = ({
   parentId,
   updateComponents,
   id,
+  freeGrid,
 }) => {
   // inherit the size of parent columns
   const widthMultiple =
@@ -117,6 +119,7 @@ const DynamicComponent: FC<DynamicComponentProps> = ({
       index={index}
       depth={depth}
       onDrop={handleComponentDrop}
+      useEmptyDragPreview={!!freeGrid}
       editMode={editMode}
     >
       {({ dragSourceRef }: { dragSourceRef: ConnectDragSource }) => (
@@ -142,7 +145,7 @@ const DynamicComponent: FC<DynamicComponentProps> = ({
             <ResizableContainer
               id={component.id}
               editMode={editMode}
-              adjustableWidth={parentComponent.type === ROW_TYPE}
+              adjustableWidth={!freeGrid && parentComponent.type === ROW_TYPE}
               widthStep={columnWidth}
               widthMultiple={widthMultiple}
               heightStep={GRID_BASE_UNIT}

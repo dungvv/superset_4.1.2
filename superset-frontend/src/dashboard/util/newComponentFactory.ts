@@ -29,6 +29,7 @@ import {
   TABS_TYPE,
   TAB_TYPE,
   DYNAMIC_TYPE,
+  FREE_CANVAS_TYPE,
 } from './componentTypes';
 
 import {
@@ -64,6 +65,8 @@ const typeToDefaultMetaData: Record<string, LayoutItemMeta | null> = {
     defaultText: t('Tab title'),
     placeholder: t('Tab title'),
   },
+  // minimum height in px: the free grid is as wide as the dashboard
+  [FREE_CANVAS_TYPE]: { height: 600, background: BACKGROUND_TRANSPARENT },
   [DYNAMIC_TYPE]: {
     width: GRID_COLUMN_COUNT,
     background: BACKGROUND_TRANSPARENT,

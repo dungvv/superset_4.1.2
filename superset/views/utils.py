@@ -334,7 +334,7 @@ def apply_display_max_row_limit(
 
 # see all dashboard components type in
 # /superset-frontend/src/dashboard/util/componentTypes.js
-CONTAINER_TYPES = ["COLUMN", "GRID", "TABS", "TAB", "ROW"]
+CONTAINER_TYPES = ["COLUMN", "GRID", "TABS", "TAB", "ROW", "FREE_CANVAS"]
 
 
 def get_dashboard_extra_filters(

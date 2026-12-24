@@ -16,6 +16,9 @@
 # under the License.
 import calendar
 import logging
+import os
+import tempfile
+import time
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import date, datetime, timedelta
@@ -134,14 +137,116 @@ def _filter_keeps_for_send_now(flt: dict[str, Any], col: Optional[str]) -> bool:
 
 
 def _oracle_send_now_where(col: str, day: str) -> str:
-    """Oracle-safe one-day predicate using TO_DATE (avoids ORA-01861)."""
+    """
+    Oracle-safe one-day predicate using TO_DATE (avoids ORA-01861).
+
+    The column is compared as is, without TRUNC: ``col >= day AND col < day + 1``
+    selects the same rows as ``TRUNC(col) = day`` and still lets Oracle use an
+    index or a partition on the column.
+    """
     next_day = (
         datetime.strptime(day, "%Y-%m-%d").date() + timedelta(days=1)
     ).isoformat()
     return (
-        f"TRUNC({col}) >= TO_DATE('{day}', 'YYYY-MM-DD') "
-        f"AND TRUNC({col}) < TO_DATE('{next_day}', 'YYYY-MM-DD')"
+        f"{col} >= TO_DATE('{day}', 'YYYY-MM-DD') "
+        f"AND {col} < TO_DATE('{next_day}', 'YYYY-MM-DD')"
     )
+
+
+# Marker the Oracle Send now patch leaves in a chart's params / query_context.
+SEND_NOW_MARKER = "send_now_oracle_"
+
+
+def _send_now_backup_path(target: str) -> str:
+    """
+    File holding the original charts of ``target`` ("dashboard_351", "chart_9")
+    while a Send now patches them. It lives in DATA_DIR (the volume shared by
+    the app and every worker), so a run that is killed halfway leaves what the
+    next run needs to repair it.
+    """
+    base = app.config.get("DATA_DIR") or tempfile.gettempdir()
+    folder = os.path.join(base, "send_now_backup")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, f"{target}.json")
+
+
+def _restore_send_now_originals(backup: dict[str, Any]) -> None:
+    """Write the saved charts and dashboard metadata back, whatever the session state."""
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
+    # a failed flush leaves the session unusable until it is rolled back
+    db.session.rollback()
+    for item in backup.get("charts") or []:
+        chart = db.session.get(Slice, item["id"])
+        if chart is not None:
+            chart.params = item.get("params")
+            chart.query_context = item.get("query_context")
+    if backup.get("dashboard_id") and "json_metadata" in backup:
+        dashboard = db.session.get(Dashboard, backup["dashboard_id"])
+        if dashboard is not None:
+            dashboard.json_metadata = backup["json_metadata"]
+    db.session.commit()  # pylint: disable=consider-using-transaction
+
+
+def _claim_send_now_backup(
+    path: str, backup: dict[str, Any], slices: list[Any]
+) -> None:
+    """
+    Take exclusive hold of a dashboard before its charts are patched.
+
+    * another Send now holds it (its deadline has not passed): refuse, patching
+      on top of its patch would save the patched charts as the "originals";
+    * a holder past its deadline is dead: put its originals back first;
+    * no holder but charts already carry the patch: refuse instead of saving
+      them as the originals.
+    """
+    existing: Optional[dict[str, Any]] = None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            existing = json.loads(handle.read())
+    except FileNotFoundError:
+        existing = None
+    except (OSError, ValueError):
+        existing = {"deadline": 0}
+
+    if existing is not None:
+        if time.time() < float(existing.get("deadline") or 0):
+            raise ReportSchedulePreviousWorkingError(
+                f"Another Send now (report {existing.get('report_id')}) is "
+                f"patching {backup['target']}. Wait for it to finish."
+            )
+        logger.warning(
+            "Send now: repairing %s left patched by report %s",
+            backup["target"],
+            existing.get("report_id"),
+        )
+        if existing.get("charts"):
+            _restore_send_now_originals(existing)
+        os.remove(path)
+    else:
+        stuck = [
+            chart.id
+            for chart in slices
+            if SEND_NOW_MARKER in (chart.params or "")
+            or SEND_NOW_MARKER in (chart.query_context or "")
+        ]
+        if stuck:
+            raise ReportScheduleScreenshotFailedError(
+                f"Charts {stuck} still carry a Send now patch and no backup "
+                "exists. Restore them before running a Send now."
+            )
+
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o640)
+    except FileExistsError as ex:
+        raise ReportSchedulePreviousWorkingError(
+            f"Another Send now just started on {backup['target']}."
+        ) from ex
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(backup))
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def _sanitize_saved_dashboard_filters(
@@ -712,7 +817,7 @@ class BaseReportState:
         result_format: ChartDataResultFormat,
     ) -> dict[str, Any]:
         """Execute chart query in-process with Send now date override."""
-        from superset.charts.post_processing import apply_post_process
+        from superset.charts.client_processing import apply_client_processing
         from superset.charts.schemas import ChartDataQueryContextSchema
         from superset.commands.chart.data.get_data_command import ChartDataCommand
 
@@ -798,7 +903,7 @@ class BaseReportState:
         if not isinstance(form_data, dict):
             form_data = {}
         form_data.update(qc_dict.get("form_data") or {})
-        result = apply_post_process(result, form_data, query_context.datasource)
+        result = apply_client_processing(result, form_data, query_context.datasource)
         return result
 
     def _send_now_uses_date_filter(self, chart: Any) -> bool:
@@ -912,8 +1017,22 @@ class BaseReportState:
             yield
             return
 
-        original_qc = chart.query_context
-        original_params = chart.params
+        hold_seconds = (self._report_schedule.working_timeout or 3600) + 300
+        backup: dict[str, Any] = {
+            "report_id": self._report_schedule.id,
+            "target": f"chart {chart.id}",
+            "started": time.time(),
+            "deadline": time.time() + hold_seconds,
+            "charts": [
+                {
+                    "id": chart.id,
+                    "params": chart.params,
+                    "query_context": chart.query_context,
+                }
+            ],
+        }
+        backup_path = _send_now_backup_path(f"chart_{chart.id}")
+        _claim_send_now_backup(backup_path, backup, [chart])
         try:
             chart.query_context, chart.params = self._send_now_patch_chart(chart)
             db.session.commit()
@@ -925,9 +1044,16 @@ class BaseReportState:
             )
             yield
         finally:
-            chart.query_context = original_qc
-            chart.params = original_params
-            db.session.commit()
+            try:
+                _restore_send_now_originals(backup)
+                os.remove(backup_path)
+            except Exception:  # pylint: disable=broad-except
+                logger.error(
+                    "Send now: could not restore chart %s, the backup %s is kept",
+                    chart.id,
+                    backup_path,
+                    exc_info=True,
+                )
 
     @contextmanager
     def _temporary_dashboard_charts_send_now(self) -> Iterator[None]:
@@ -945,10 +1071,28 @@ class BaseReportState:
         assert self._as_of_date
         slices = list(dashboard.slices or [])
         date_columns = {col for col in map(self._send_now_date_column, slices) if col}
-        originals: list[tuple[Any, Optional[str], Optional[str]]] = [
-            (chart, chart.query_context, chart.params) for chart in slices
-        ]
         original_metadata = dashboard.json_metadata
+        hold_seconds = (self._report_schedule.working_timeout or 3600) + 300
+        backup: dict[str, Any] = {
+            "report_id": self._report_schedule.id,
+            "target": f"dashboard {dashboard.id}",
+            "dashboard_id": dashboard.id,
+            "started": time.time(),
+            "deadline": time.time() + hold_seconds,
+            "charts": [
+                {
+                    "id": chart.id,
+                    "params": chart.params,
+                    "query_context": chart.query_context,
+                }
+                for chart in slices
+            ],
+            "json_metadata": original_metadata,
+        }
+        backup_path = _send_now_backup_path(f"dashboard_{dashboard.id}")
+        # raises when another Send now holds the dashboard: nothing is patched
+        # and nothing is restored in that case
+        _claim_send_now_backup(backup_path, backup, slices)
         try:
             # Native filters on the date column are cleared in the permalink
             # dataMask (see _build_send_now_dashboard_state). A "required" filter
@@ -982,11 +1126,19 @@ class BaseReportState:
             )
             yield
         finally:
-            for chart, original_qc, original_params in originals:
-                chart.query_context = original_qc
-                chart.params = original_params
-            dashboard.json_metadata = original_metadata
-            db.session.commit()
+            try:
+                _restore_send_now_originals(backup)
+                os.remove(backup_path)
+            except Exception:  # pylint: disable=broad-except
+                # the backup file stays: the next Send now on this dashboard
+                # repairs the charts once the deadline has passed
+                logger.error(
+                    "Send now: could not restore dashboard %s, the backup %s "
+                    "is kept",
+                    dashboard.id,
+                    backup_path,
+                    exc_info=True,
+                )
 
     def update_report_schedule_and_log(
         self,
@@ -2463,6 +2615,8 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
         """
         if not self._model:
             return
+        # a failed flush earlier in the run leaves the session unusable
+        db.session.rollback()
         extra: dict[str, Any] = dict(self._model.extra or {})
         send_now: dict[str, Any] = extra.get("send_now") or {}
         if str(send_now.get("task_id") or "") != str(self._execution_id):

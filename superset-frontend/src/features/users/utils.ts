@@ -28,14 +28,22 @@ export const createUser = async (values: FormValues) => {
   }
   await SupersetClient.post({
     endpoint: '/api/v1/security/users/',
-    jsonPayload: { ...payload },
+    // last_name is optional in the form but NOT NULL in the database
+    jsonPayload: { ...payload, last_name: payload.last_name ?? '' },
   });
 };
 
 export const updateUser = async (user_Id: number, values: FormValues) => {
+  // The password is optional when editing: an empty one keeps the current password
+  const { confirmPassword, password, ...rest } = values;
   await SupersetClient.put({
     endpoint: `/api/v1/security/users/${user_Id}`,
-    jsonPayload: { ...values },
+    jsonPayload: {
+      ...rest,
+      // last_name is optional in the form but NOT NULL in the database
+      last_name: rest.last_name ?? '',
+      ...(password ? { password } : {}),
+    },
   });
 };
 

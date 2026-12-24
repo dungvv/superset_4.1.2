@@ -273,6 +273,11 @@ export type LayoutItemMeta = {
   text?: string;
   uuid?: string;
   width?: number;
+  /**
+   * place inside a free grid: x and w are fractions of its width, y and h
+   * are pixels
+   */
+  freeRect?: { x: number; y: number; w: number; h: number };
   headerSize?: string;
   /** Markdown source code for markdown components */
   code?: string;

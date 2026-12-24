@@ -1091,6 +1091,15 @@ SCREENSHOT_TILED_HEIGHT_THRESHOLD = (
 )
 SCREENSHOT_TILED_VIEWPORT_HEIGHT = 2000  # Height of each tile in pixels
 
+# Dashboard screenshots (Playwright): the window is only as tall as the
+# dashboard. The height limits of the page (100vh...) are lifted, the real
+# content height is measured and the viewport is resized to fit it, instead of
+# keeping WEBDRIVER_WINDOW["dashboard"] as the height (which leaves a blank
+# area under a short dashboard).
+SCREENSHOT_DYNAMIC_HEIGHT = True
+SCREENSHOT_DYNAMIC_HEIGHT_PADDING = 100  # px added under the content
+SCREENSHOT_DYNAMIC_HEIGHT_MAX = 8000  # px, never taller than this
+
 # ---------------------------------------------------
 # Image and file configuration
 # ---------------------------------------------------

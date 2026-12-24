@@ -37,12 +37,14 @@ import { fetchPaginatedData } from 'src/utils/fetchOptions';
 import { type UserObject } from 'src/pages/UsersList/types';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import {
+  DashboardsField,
   GroupsField,
   PermissionsField,
   RoleNameField,
   UsersField,
 } from './RoleFormItems';
 import {
+  updateRoleDashboards,
   updateRoleGroups,
   updateRoleName,
   updateRolePermissions,
@@ -100,7 +102,13 @@ function RoleListEditModal({
   role,
   onSave,
 }: RoleListEditModalProps) {
-  const { id, name, permission_ids = [], group_ids = [] } = role;
+  const {
+    id,
+    name,
+    permission_ids = [],
+    group_ids = [],
+    dashboard_ids = [],
+  } = role;
   const stablePermissionIds = useMemo(
     () => permission_ids,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -111,14 +119,21 @@ function RoleListEditModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [JSON.stringify(group_ids)],
   );
+  const stableDashboardIds = useMemo(
+    () => dashboard_ids,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [JSON.stringify(dashboard_ids)],
+  );
   const [activeTabKey, setActiveTabKey] = useState(roleTabs.edit.key);
   const { addDangerToast, addSuccessToast } = useToasts();
   const [roleUsers, setRoleUsers] = useState<UserObject[]>([]);
   const [rolePermissions, setRolePermissions] = useState<SelectOption[]>([]);
   const [roleGroups, setRoleGroups] = useState<SelectOption[]>([]);
+  const [roleDashboards, setRoleDashboards] = useState<SelectOption[]>([]);
   const [loadingRoleUsers, setLoadingRoleUsers] = useState(true);
   const [loadingRolePermissions, setLoadingRolePermissions] = useState(true);
   const [loadingRoleGroups, setLoadingRoleGroups] = useState(true);
+  const [loadingRoleDashboards, setLoadingRoleDashboards] = useState(true);
   const formRef = useRef<FormInstance | null>(null);
   const permissionFetchSucceeded = useRef(false);
   const groupFetchSucceeded = useRef(false);
@@ -213,6 +228,48 @@ function RoleListEditModal({
   }, [addDangerToast, stableGroupIds, id]);
 
   useEffect(() => {
+    if (!stableDashboardIds.length) {
+      setRoleDashboards([]);
+      setLoadingRoleDashboards(false);
+      return;
+    }
+
+    setLoadingRoleDashboards(true);
+    fetchPaginatedData({
+      endpoint: `/api/v1/security/roles/dashboards/`,
+      pageSize: 100,
+      setData: (data: SelectOption[]) => setRoleDashboards(data),
+      filters: [{ col: 'ids', opr: 'in', value: stableDashboardIds }],
+      setLoadingState: (loading: boolean) => setLoadingRoleDashboards(loading),
+      loadingKey: 'roleDashboards',
+      addDangerToast,
+      errorMessage: t('There was an error loading dashboards.'),
+    });
+  }, [addDangerToast, stableDashboardIds]);
+
+  useEffect(() => {
+    if (
+      !loadingRoleDashboards &&
+      formRef.current &&
+      stableDashboardIds.length > 0
+    ) {
+      const fetchedIds = new Set(roleDashboards.map(d => d.value));
+      const missingIds = stableDashboardIds.filter(
+        dashboardId => !fetchedIds.has(dashboardId),
+      );
+      formRef.current.setFieldsValue({
+        roleDashboards: [
+          ...roleDashboards,
+          ...missingIds.map(dashboardId => ({
+            value: dashboardId,
+            label: String(dashboardId),
+          })),
+        ],
+      });
+    }
+  }, [loadingRoleDashboards, roleDashboards, stableDashboardIds]);
+
+  useEffect(() => {
     if (!loadingRoleUsers && formRef.current) {
       const userOptions = roleUsers.map(user => ({
         value: user.id,
@@ -282,11 +339,13 @@ function RoleListEditModal({
       const userIds = values.roleUsers?.map(user => user.value) || [];
       const permissionIds = mapSelectedIds(values.rolePermissions);
       const groupIds = mapSelectedIds(values.roleGroups);
+      const dashboardIds = mapSelectedIds(values.roleDashboards);
       await Promise.all([
         updateRoleName(id, values.roleName),
         updateRolePermissions(id, permissionIds),
         updateRoleUsers(id, userIds),
         updateRoleGroups(id, groupIds),
+        updateRoleDashboards(id, dashboardIds),
       ]);
       addSuccessToast(t('The role has been updated successfully.'));
     } catch (err) {
@@ -311,6 +370,10 @@ function RoleListEditModal({
     roleGroups: group_ids.map(groupId => ({
       value: groupId,
       label: String(groupId),
+    })),
+    roleDashboards: dashboard_ids.map(dashboardId => ({
+      value: dashboardId,
+      label: String(dashboardId),
     })),
   };
 
@@ -356,6 +419,10 @@ function RoleListEditModal({
                 <GroupsField
                   addDangerToast={addDangerToast}
                   loading={loadingRoleGroups}
+                />
+                <DashboardsField
+                  addDangerToast={addDangerToast}
+                  loading={loadingRoleDashboards}
                 />
               </>
             </Tabs.TabPane>

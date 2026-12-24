@@ -50,6 +50,7 @@ interface EditorInstance {
 }
 
 interface MarkdownOwnProps {
+  freeGrid?: { width: number; height: number };
   id: string;
   parentId: string;
   component: LayoutItem;
@@ -393,6 +394,7 @@ class Markdown extends PureComponent<MarkdownProps, MarkdownState> {
         depth={depth}
         onDrop={handleComponentDrop}
         disableDragDrop={isFocused}
+        useEmptyDragPreview={!!this.props.freeGrid}
         editMode={editMode}
       >
         {({ dragSourceRef }: DragChildProps) => (
@@ -419,8 +421,10 @@ class Markdown extends PureComponent<MarkdownProps, MarkdownState> {
             >
               <ResizableContainer
                 id={component.id}
-                adjustableWidth={parentComponent.type === ROW_TYPE}
-                adjustableHeight
+                adjustableWidth={
+                  !this.props.freeGrid && parentComponent.type === ROW_TYPE
+                }
+                adjustableHeight={!this.props.freeGrid}
                 widthStep={columnWidth}
                 widthMultiple={widthMultiple}
                 heightStep={GRID_BASE_UNIT}

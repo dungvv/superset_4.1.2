@@ -44,6 +44,23 @@ from superset.views.base_api import (
 logger = logging.getLogger(__name__)
 
 
+def _dashboard_ids_by_role(role_ids: list[int]) -> dict[int, list[int]]:
+    """Map role id -> ids of dashboards that list the role (DASHBOARD_RBAC)."""
+    from superset.models.dashboard import DashboardRoles
+
+    result: dict[int, list[int]] = {}
+    if not role_ids:
+        return result
+    rows = (
+        db.session.query(DashboardRoles.c.role_id, DashboardRoles.c.dashboard_id)
+        .filter(DashboardRoles.c.role_id.in_(role_ids))
+        .all()
+    )
+    for role_id, dashboard_id in rows:
+        result.setdefault(role_id, []).append(dashboard_id)
+    return result
+
+
 class PermissiveSchema(Schema):
     """
     A marshmallow schema that ignores unexpected fields, instead of throwing an error.
@@ -90,6 +107,7 @@ class RoleResponseSchema(PermissiveSchema):
     name = fields.String()
     user_ids = fields.List(fields.Integer())
     permission_ids = fields.List(fields.Integer())
+    dashboard_ids = fields.List(fields.Integer())
 
 
 class RolesResponseSchema(PermissiveSchema):
@@ -326,6 +344,8 @@ class RoleRestAPI(BaseSupersetApi):
                 query.order_by(order_by).offset(page * page_size).limit(page_size).all()
             )
 
+            dashboard_ids_by_role = _dashboard_ids_by_role([r.id for r in roles])
+
             return self.response(
                 200,
                 result=[
@@ -334,6 +354,7 @@ class RoleRestAPI(BaseSupersetApi):
                         "name": role.name,
                         "user_ids": [user.id for user in role.user],
                         "permission_ids": [perm.id for perm in role.permissions],
+                        "dashboard_ids": dashboard_ids_by_role.get(role.id, []),
                         "group_ids": [group.id for group in role.groups],
                     }
                     for role in roles
@@ -345,6 +366,116 @@ class RoleRestAPI(BaseSupersetApi):
             return self.response_403(message=str(e))
         except Exception as e:
             return self.response_500(message=str(e))
+
+
+    @expose("/dashboards/", methods=["GET"])
+    @event_logger.log_this
+    @protect()
+    @safe
+    @rison(get_list_schema)
+    @statsd_metrics
+    @permission_name("list_roles")
+    def list_dashboard_options(self, **kwargs: Any) -> Response:
+        """List dashboards as select options (value=id, label=title).
+        ---
+        get:
+          summary: List dashboards selectable on a role
+          responses:
+            200:
+              description: Dashboard options
+        """
+        from superset.models.dashboard import Dashboard
+
+        args = kwargs.get("rison", {})
+        page = args.get("page", 0)
+        page_size = args.get("page_size", 100)
+        filter_dict = {
+            f["col"]: f["value"] for f in args.get("filters", []) if "col" in f
+        }
+        query = db.session.query(Dashboard.id, Dashboard.dashboard_title)
+        if filter_dict.get("name"):
+            query = query.filter(
+                Dashboard.dashboard_title.ilike(f"%{filter_dict['name']}%")
+            )
+        if filter_dict.get("ids"):
+            query = query.filter(Dashboard.id.in_(filter_dict["ids"]))
+        total = query.count()
+        rows = (
+            query.order_by(Dashboard.dashboard_title.asc())
+            .offset(page * page_size)
+            .limit(page_size)
+            .all()
+        )
+        return self.response(
+            200,
+            result=[
+                {"value": r.id, "label": r.dashboard_title or f"Dashboard #{r.id}"}
+                for r in rows
+            ],
+            count=total,
+        )
+
+    @expose("/<int:role_id>/dashboards", methods=["PUT"])
+    @event_logger.log_this
+    @protect()
+    @safe
+    @statsd_metrics
+    @permission_name("write")
+    def update_dashboards(self, role_id: int) -> Response:
+        """Set exactly which dashboards a role can access (DASHBOARD_RBAC).
+
+        Writes the same ``dashboard_roles`` rows as a dashboard's Properties →
+        Roles field, so both screens stay in sync. Other roles on each
+        dashboard are left untouched.
+        ---
+        put:
+          summary: Sync a role's dashboards
+          parameters:
+            - in: path
+              name: role_id
+              schema:
+                type: integer
+          requestBody:
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    dashboard_ids:
+                      type: array
+                      items:
+                        type: integer
+          responses:
+            200:
+              description: Dashboards updated
+            404:
+              description: Role not found
+        """
+        from superset.models.dashboard import Dashboard
+
+        payload = request.get_json(silent=True) or {}
+        try:
+            selected = {int(i) for i in payload.get("dashboard_ids") or []}
+        except (TypeError, ValueError):
+            return self.response_400(message="dashboard_ids must be integers")
+
+        role = db.session.query(Role).filter_by(id=role_id).one_or_none()
+        if role is None:
+            return self.response_404()
+
+        current = (
+            db.session.query(Dashboard).filter(Dashboard.roles.any(id=role_id)).all()
+        )
+        current_ids = {d.id for d in current}
+        for dash in current:
+            if dash.id not in selected:
+                dash.roles.remove(role)
+        to_add = selected - current_ids
+        if to_add:
+            for dash in db.session.query(Dashboard).filter(Dashboard.id.in_(to_add)):
+                dash.roles.append(role)
+        db.session.commit()
+        return self.response(200, dashboard_ids=sorted(selected))
 
 
 class UserRegistrationsRestAPI(BaseSupersetModelRestApi):

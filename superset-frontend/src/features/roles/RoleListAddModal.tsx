@@ -20,8 +20,16 @@ import { t } from '@apache-superset/core/translation';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { FormModal, Icons } from '@superset-ui/core/components';
-import { createRole, updateRolePermissions } from './utils';
-import { PermissionsField, RoleNameField } from './RoleFormItems';
+import {
+  createRole,
+  updateRoleDashboards,
+  updateRolePermissions,
+} from './utils';
+import {
+  DashboardsField,
+  PermissionsField,
+  RoleNameField,
+} from './RoleFormItems';
 import { BaseModalProps, RoleForm } from './types';
 
 export type RoleListAddModalProps = BaseModalProps;
@@ -36,6 +44,12 @@ function RoleListAddModal({ show, onHide, onSave }: RoleListAddModalProps) {
 
       if (permissionIds.length > 0) {
         await updateRolePermissions(roleResponse.id, permissionIds);
+      }
+
+      const dashboardIds =
+        values.roleDashboards?.map(({ value }) => value) || [];
+      if (dashboardIds.length > 0) {
+        await updateRoleDashboards(roleResponse.id, dashboardIds);
       }
 
       addSuccessToast(t('The role has been created successfully.'));
@@ -66,6 +80,7 @@ function RoleListAddModal({ show, onHide, onSave }: RoleListAddModalProps) {
       <>
         <RoleNameField />
         <PermissionsField addDangerToast={addDangerToast} />
+        <DashboardsField addDangerToast={addDangerToast} />
       </>
     </FormModal>
   );

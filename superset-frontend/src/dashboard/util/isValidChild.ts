@@ -44,6 +44,7 @@ import {
   TABS_TYPE,
   TAB_TYPE,
   DYNAMIC_TYPE,
+  FREE_CANVAS_TYPE,
 } from './componentTypes';
 
 import { DASHBOARD_ROOT_DEPTH as rootDepth } from './constants';
@@ -70,6 +71,7 @@ const parentMaxDepthLookup: Record<string, Record<string, number>> = {
     [HEADER_TYPE]: depthOne,
     [ROW_TYPE]: depthOne,
     [TABS_TYPE]: depthOne,
+    [FREE_CANVAS_TYPE]: depthOne,
   },
 
   [ROW_TYPE]: {
@@ -92,6 +94,14 @@ const parentMaxDepthLookup: Record<string, Record<string, number>> = {
     [HEADER_TYPE]: depthFive,
     [ROW_TYPE]: depthThree,
     [TABS_TYPE]: depthThree,
+    [FREE_CANVAS_TYPE]: depthThree,
+  },
+
+  // a free canvas holds its components directly (no rows / columns)
+  [FREE_CANVAS_TYPE]: {
+    [CHART_TYPE]: depthFive,
+    [DYNAMIC_TYPE]: depthFive,
+    [MARKDOWN_TYPE]: depthFive,
   },
 
   [COLUMN_TYPE]: {

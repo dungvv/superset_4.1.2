@@ -26,7 +26,17 @@ from typing import Any, Callable, cast, NamedTuple, Optional, TYPE_CHECKING
 from flask import current_app, Flask, g, Request
 from flask_appbuilder import Model
 from flask_appbuilder.models.filters import BaseFilter
-from flask_appbuilder.security.sqla.apis import RoleApi, UserApi
+from flask_appbuilder.exceptions import InvalidOperationFilterFABException
+from flask_appbuilder.models.sqla.filters import (
+    FilterContains,
+    FilterEqual,
+    FilterStartsWith,
+)
+from flask_appbuilder.security.sqla.apis import (
+    PermissionViewMenuApi,
+    RoleApi,
+    UserApi,
+)
 from flask_appbuilder.security.sqla.manager import SecurityManager
 from flask_appbuilder.security.sqla.models import (
     assoc_group_role,
@@ -131,6 +141,41 @@ class SupersetRoleApi(RoleApi):
         Overriding this method to be able to delete items when they have constraints
         """
         item.permissions = []
+
+
+class SupersetPermissionViewMenuApi(PermissionViewMenuApi):
+    """
+    FAB's PermissionViewMenuApi declares no ``search_columns`` and cannot build
+    filters for the dotted ``permission.name`` / ``view_menu.name`` columns, so
+    every filter used by the Roles modal (``id in``, ``permission.name ct``,
+    ``view_menu.name ct``) is rejected with a 400.
+    """
+
+    search_columns = ["id"]
+
+    _related_filters: dict[str, type[BaseFilter]] = {
+        "ct": FilterContains,
+        "eq": FilterEqual,
+        "sw": FilterStartsWith,
+    }
+    _related_columns = {"permission.name", "view_menu.name"}
+
+    def _handle_filters_args(self, rison_args: dict[str, Any]) -> Any:
+        requested = rison_args.get("filters", [])
+        own = [f for f in requested if f.get("col") not in self._related_columns]
+        related = [f for f in requested if f.get("col") in self._related_columns]
+
+        self._filters.clear_filters()
+        self._filters.rest_add_filters(own)
+        for item in related:
+            filter_class = self._related_filters.get(item.get("opr"))
+            if filter_class is None:
+                raise InvalidOperationFilterFABException(
+                    f"Filter operation: {item.get('opr')} not allowed "
+                    f"on column: {item['col']}"
+                )
+            self._filters.add_filter(item["col"], filter_class, item["value"])
+        return self._filters.get_joined_filters(self._base_filters)
 
 
 class ExcludeUsersFilter(BaseFilter):  # pylint: disable=too-few-public-methods
@@ -266,6 +311,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
     READ_ONLY_MODEL_VIEWS = {"Database", "DynamicPlugin"}
 
     role_api = SupersetRoleApi
+    permission_view_menu_api = SupersetPermissionViewMenuApi
     user_api = SupersetUserApi
 
     USER_MODEL_VIEWS = {

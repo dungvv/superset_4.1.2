@@ -65,6 +65,7 @@ export type RoleObject = {
   users?: Array<UserObject>;
   user_ids: number[];
   group_ids: number[];
+  dashboard_ids?: number[];
 };
 
 enum ModalType {

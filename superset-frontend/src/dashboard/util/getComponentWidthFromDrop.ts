@@ -20,6 +20,7 @@ import { NEW_COMPONENTS_SOURCE_ID } from './constants';
 import findParentId from './findParentId';
 import getDetailedComponentWidth from './getDetailedComponentWidth';
 import newComponentFactory from './newComponentFactory';
+import { FREE_CANVAS_TYPE } from './componentTypes';
 import { DashboardComponentMap } from '../types';
 import { DropResult } from '../components/dnd/dragDroppableConfig';
 
@@ -39,6 +40,11 @@ export default function getComponentWidthFromDrop({
   const component = isNewComponent
     ? newComponentFactory(dragging.type)
     : components[dragging.id];
+
+  // a free canvas positions its components in px, not in grid columns
+  if (components[destination.id]?.type === FREE_CANVAS_TYPE) {
+    return component.meta?.width;
+  }
 
   // moving a component within the same container shouldn't change its width
   if (source.id === destination.id) {

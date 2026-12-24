@@ -19,7 +19,11 @@
 import { FormItem, Input, AsyncSelect } from '@superset-ui/core/components';
 import { t } from '@apache-superset/core/translation';
 import { fetchUserOptions } from '../groups/utils';
-import { fetchGroupOptions, fetchPermissionOptions } from './utils';
+import {
+  fetchDashboardOptions,
+  fetchGroupOptions,
+  fetchPermissionOptions,
+} from './utils';
 
 interface AsyncOptionsFieldProps {
   addDangerToast: (msg: string) => void;
@@ -89,6 +93,25 @@ export const GroupsField = ({
       }
       loading={loading}
       data-test="groups-select"
+    />
+  </FormItem>
+);
+
+export const DashboardsField = ({
+  addDangerToast,
+  loading = false,
+}: AsyncOptionsFieldProps) => (
+  <FormItem name="roleDashboards" label={t('Dashboards')}>
+    <AsyncSelect
+      mode="multiple"
+      name="roleDashboards"
+      placeholder={t('Select dashboards')}
+      options={(filterValue, page, pageSize) =>
+        fetchDashboardOptions(filterValue, page, pageSize, addDangerToast)
+      }
+      loading={loading}
+      getPopupContainer={trigger => trigger.closest('.ant-modal-content')}
+      data-test="dashboards-select"
     />
   </FormItem>
 );

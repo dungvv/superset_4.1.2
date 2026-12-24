@@ -57,6 +57,7 @@ export type RoleForm = {
   rolePermissions?: SelectOption[];
   roleUsers?: SelectOption[];
   roleGroups?: SelectOption[];
+  roleDashboards?: SelectOption[];
 };
 
 export interface BaseModalProps {
