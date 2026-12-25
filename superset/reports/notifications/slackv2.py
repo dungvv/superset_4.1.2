@@ -71,6 +71,8 @@ class SlackV2Notification(SlackMixin, BaseNotification):  # pylint: disable=too-
     ) -> tuple[Union[str, None], Sequence[Union[str, IOBase, bytes]]]:
         if self._content.csv:
             return ("csv", [self._content.csv])
+        if self._content.xml:
+            return ("xml", [self._content.xml])
         if self._content.screenshots:
             return ("png", self._content.screenshots)
         if self._content.pdf:

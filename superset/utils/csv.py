@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import csv
+import io
 import logging
 import re
 import urllib.request
@@ -137,3 +139,60 @@ def get_chart_dataframe(
         for indexname in result["result"][0]["indexnames"]
     )
     return df
+
+
+def csv_single_value(csv_data: bytes) -> Optional[str]:
+    """
+    Unitel: the value of a CSV report with one data row and one column, exactly
+    as the query returned it; None for any other shape.
+
+    The CSV is read back the way Superset wrote it (utf-8-sig, quotes doubled,
+    backslash as escape character) so that the value is not altered.
+    """
+    text = csv_data.decode("utf-8-sig")
+    # a cell may hold a whole XML file; the default limit is 128 KB
+    csv.field_size_limit(max(csv.field_size_limit(), len(text) + 1))
+    rows = [
+        row
+        for row in csv.reader(io.StringIO(text, newline=""), escapechar="\\")
+        if row
+    ]
+    if len(rows) != 2 or len(rows[1]) != 1:
+        return None
+    return rows[1][0]
+
+
+def csv_to_xml(csv_data: bytes) -> bytes:
+    """
+    Unitel: convert CSV report data to XML (<data><row><column>value</column>…).
+
+    A report that returns a single value (1 row x 1 column) is the XML file
+    itself, as the query built it: the value is written as is (no wrapper, no
+    escaping, no formatting), UTF-8 without BOM.
+
+    Column names are turned into valid XML element names (invalid characters
+    become "_", a leading digit gets a "_" prefix); duplicates get a numeric
+    suffix so the output stays well formed.
+    """
+    value = csv_single_value(csv_data)
+    if value is not None:
+        return value.encode("utf-8")
+    df = pd.read_csv(io.BytesIO(csv_data), dtype=str, keep_default_na=False)
+    names: list[str] = []
+    for column in df.columns:
+        name = re.sub(r"[^\w.-]", "_", str(column).strip(), flags=re.UNICODE)
+        if not name or not (name[0].isalpha() or name[0] == "_"):
+            name = f"_{name}"
+        base, suffix = name, 1
+        while name in names:
+            suffix += 1
+            name = f"{base}_{suffix}"
+        names.append(name)
+    df.columns = pd.Index(names)
+    xml = df.to_xml(
+        index=False,
+        parser="etree",
+        encoding="utf-8",
+        xml_declaration=True,
+    )
+    return xml if isinstance(xml, bytes) else xml.encode("utf-8")

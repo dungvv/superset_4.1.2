@@ -79,6 +79,10 @@ class WebhookNotification(BaseNotification):
         files = []
         if self._content.csv:
             files.append(("files", ("report.csv", self._content.csv, "text/csv")))
+        if self._content.xml:
+            files.append(
+                ("files", ("report.xml", self._content.xml, "application/xml"))
+            )
         if self._content.pdf:
             files.append(
                 ("files", ("report.pdf", self._content.pdf, "application/pdf"))

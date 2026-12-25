@@ -151,6 +151,10 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
                 df = pd.read_csv(io.BytesIO(self._content.csv), nrows=5)
                 if found := _first_date_in(df):
                     return found
+            if self._content.xml:
+                df = pd.read_xml(io.BytesIO(self._content.xml), parser="etree", dtype=str)
+                if found := _first_date_in(df.head(5)):
+                    return found
         except Exception as ex:  # pylint: disable=broad-except
             logger.warning("Failed to extract date from report data: %s", ex)
         return datetime.now(tz).strftime("%d-%m-%Y")
@@ -177,6 +181,22 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
         else:
             base_name = f"Report_{report_schedule.name}"
         return f"{sanitize_filename(base_name)}_{date_str}.csv"
+
+    def _get_xml_filename(self) -> str:
+        """Same naming as the CSV report, with the .xml extension."""
+        report_schedule = self._content.report_schedule
+        if not report_schedule:
+            return __("%(name)s.xml", name=self._name)
+
+        date_str = self._report_date(timezone(report_schedule.timezone or "UTC"))
+        if report_schedule.email_subject:
+            base_name = report_schedule.email_subject
+        elif report_schedule.chart:
+            chart_name = report_schedule.chart.slice_name
+            base_name = f"Report_{chart_name.removeprefix('AUTO_MAIL_')}"
+        else:
+            base_name = f"Report_{report_schedule.name}"
+        return f"{sanitize_filename(base_name)}_{date_str}.xml"
 
     def _get_content(self) -> EmailContent:
         if self._content.text:
@@ -261,6 +281,18 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
                 )
             else:
                 data_attachments[csv_filename] = self._content.csv
+
+        if self._content.xml:
+            xml_filename = self._get_xml_filename()
+            report_schedule = self._content.report_schedule
+            if report_schedule and (report_schedule.extra or {}).get(
+                "send_as_zip", True
+            ):
+                data_attachments[xml_filename.replace(".xml", ".zip")] = _zip_bytes(
+                    xml_filename, self._content.xml
+                )
+            else:
+                data_attachments[xml_filename] = self._content.xml
 
         pdf_data = None
         if self._content.pdf:

@@ -223,6 +223,10 @@ const FORMAT_OPTIONS = {
     label: t('Send as CSV'),
     value: 'CSV',
   },
+  xml: {
+    label: t('Send as XML'),
+    value: 'XML',
+  },
   txt: {
     label: t('Send as text'),
     value: 'TEXT',
@@ -517,7 +521,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     DEFAULT_NOTIFICATION_FORMAT,
   );
   const [forceScreenshot, setForceScreenshot] = useState<boolean>(false);
-  // Unitel: CSV attachments are zipped unless unticked (extra.send_as_zip)
+  // Unitel: CSV/XML attachments are zipped unless unticked (extra.send_as_zip)
   const [sendAsZip, setSendAsZip] = useState<boolean | undefined>(undefined);
 
   const [isScreenshot, setIsScreenshot] = useState<boolean>(false);
@@ -2608,8 +2612,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                         </StyledInputContainer>
                         <StyledInputContainer
                           css={
-                            ['PDF', 'TEXT', 'CSV'].includes(reportFormat) &&
-                            noMarginBottom
+                            ['PDF', 'TEXT', 'CSV', 'XML'].includes(
+                              reportFormat,
+                            ) && noMarginBottom
                           }
                         >
                           {formatOptionEnabled && (
@@ -2636,7 +2641,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                           chartVizType,
                                         )
                                       ? Object.values(FORMAT_OPTIONS)
-                                      : ['pdf', 'png', 'csv'].map(
+                                      : ['pdf', 'png', 'csv', 'xml'].map(
                                           key =>
                                             FORMAT_OPTIONS[
                                               key as FORMAT_OPTIONS_KEY
@@ -2647,18 +2652,20 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                               />
                             </>
                           )}
-                          {formatOptionEnabled && reportFormat === 'CSV' && (
-                            <div style={{ marginTop: '8px' }}>
-                              <Checkbox
-                                checked={sendAsZip ?? true}
-                                onChange={(e: any) =>
-                                  setSendAsZip(e.target.checked)
-                                }
-                              >
-                                {t('Send as ZIP')}
-                              </Checkbox>
-                            </div>
-                          )}
+                          {formatOptionEnabled &&
+                            (reportFormat === 'CSV' ||
+                              reportFormat === 'XML') && (
+                              <div style={{ marginTop: '8px' }}>
+                                <Checkbox
+                                  checked={sendAsZip ?? true}
+                                  onChange={(e: any) =>
+                                    setSendAsZip(e.target.checked)
+                                  }
+                                >
+                                  {t('Send as ZIP')}
+                                </Checkbox>
+                              </div>
+                            )}
                         </StyledInputContainer>
                         {contentType === ContentType.Dashboard &&
                           dashboardTabOptions.length > 0 && (

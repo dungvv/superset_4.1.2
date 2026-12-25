@@ -86,6 +86,7 @@ class ReportDataFormat(StrEnum):
     PDF = "PDF"
     PNG = "PNG"
     CSV = "CSV"
+    XML = "XML"
     TEXT = "TEXT"
 
 

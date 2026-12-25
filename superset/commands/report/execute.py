@@ -86,7 +86,7 @@ from superset.utils.core import (
     override_user,
     recipients_string_to_list,
 )
-from superset.utils.csv import get_chart_csv_data, get_chart_dataframe
+from superset.utils.csv import csv_to_xml, get_chart_csv_data, get_chart_dataframe
 from superset.utils.decorators import logs_context, transaction
 from superset.utils.pdf import build_pdf_from_screenshots, get_pdf_decorations
 from superset.utils.screenshots import ChartScreenshot, DashboardScreenshot
@@ -1892,6 +1892,16 @@ class BaseReportState:
             raise ReportScheduleCsvFailedError()
         return csv_data
 
+    def _get_xml_data(self) -> bytes:
+        """Unitel: the chart data as an XML file, built from the CSV data."""
+        csv_data = self._get_csv_data()
+        try:
+            return csv_to_xml(csv_data)
+        except Exception as ex:
+            raise ReportScheduleCsvFailedError(
+                f"Failed generating xml {str(ex)}"
+            ) from ex
+
     def _get_embedded_data(self) -> pd.DataFrame:  # noqa: C901
         """
         Return data as a Pandas dataframe, to embed in notifications as a table.
@@ -2050,6 +2060,7 @@ class BaseReportState:
             return self._get_sms_notification_content()
 
         csv_data = None
+        xml_data = None
         screenshot_data = []
         pdf_data = None
         embedded_data = None
@@ -2082,6 +2093,13 @@ class BaseReportState:
                 csv_data = self._get_csv_data()
                 if not csv_data:
                     error_text = "Unexpected missing csv file"
+            elif (
+                self._report_schedule.chart
+                and self._report_schedule.report_format == ReportDataFormat.XML
+            ):
+                xml_data = self._get_xml_data()
+                if not xml_data:
+                    error_text = "Unexpected missing xml file"
             if error_text:
                 return NotificationContent(
                     name=self._report_schedule.name,
@@ -2117,6 +2135,7 @@ class BaseReportState:
             pdf=pdf_data,
             description=self._report_schedule.description,
             csv=csv_data,
+            xml=xml_data,
             embedded_data=embedded_data,
             header_data=header_data,
             report_schedule=self._report_schedule,
